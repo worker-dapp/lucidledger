@@ -22,7 +22,7 @@ const MediatorInvitation = () => {
     },
   });
   const [token] = useState(readToken);
-  const [state, setState] = useState("loading"); // loading | open | invalid | accepted
+  const [state, setState] = useState("loading"); // loading | open | invalid | accepted | active
   const [form, setForm] = useState({ first_name: "", last_name: "" });
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -45,10 +45,12 @@ const MediatorInvitation = () => {
         setState("open");
       } catch (err) {
         if (cancelled) return;
-        // Reopening a link after accepting it: it is used up, but this login is waiting.
+        // The link is no good, but this login may already be a mediator or waiting to be one.
         const me = await apiService.checkMediator().catch(() => null);
         if (cancelled) return;
-        if (me?.pending || me?.isMediator) {
+        if (me?.isMediator) {
+          setState("active");
+        } else if (me?.pending) {
           setState("accepted");
         } else {
           setError(err.message);
@@ -116,6 +118,20 @@ const MediatorInvitation = () => {
         <h1 className="text-xl font-semibold text-gray-800">This link can&apos;t be used</h1>
         <p className="text-gray-600">{error}</p>
         <p className="text-sm text-gray-500">Ask the person who invited you for a new link.</p>
+      </div>
+    );
+  } else if (state === "active") {
+    content = (
+      <div className="text-center space-y-4">
+        <CheckCircle className="h-12 w-12 text-green-500 mx-auto" />
+        <h1 className="text-xl font-semibold text-gray-800">You&apos;re already a mediator</h1>
+        <p className="text-gray-600">
+          This invitation link is not valid or has already been used, but you don&apos;t need one:
+          this login is already confirmed.
+        </p>
+        <Link to="/resolve-disputes" className="inline-block text-[#0D3B66] underline">
+          Go to the Dispute Resolution Center
+        </Link>
       </div>
     );
   } else if (state === "accepted") {
