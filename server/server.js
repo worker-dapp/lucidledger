@@ -246,7 +246,9 @@ async function runMigrationsOnStartup() {
       '031-link-recruiter-fee-to-deployed-contract.sql',
       '032-add-auth-subject.sql',
       '033-auth-subject-not-null.sql',
-      '034-add-recruiter-auth-subject.sql'
+      '034-add-recruiter-auth-subject.sql',
+      '035-recruiter-auth-subject-not-null.sql',
+      '036-mediator-invitations.sql'
     ];
 
     for (const file of migrationFiles) {
@@ -285,27 +287,41 @@ async function runMigrationsOnStartup() {
 // So assert the outcome rather than trusting the migration ran. This also catches the
 // case where the migration "succeeded" but the column was later altered back.
 async function verifyCriticalInvariants() {
+  const tables = ['employee', 'employer', 'recruiters'];
   const [rows] = await sequelize.query(`
     SELECT table_name, is_nullable
     FROM information_schema.columns
-    WHERE column_name = 'auth_subject' AND table_name IN ('employee', 'employer')
-  `);
+    WHERE column_name = 'auth_subject' AND table_name IN (:tables)
+  `, { replacements: { tables } });
 
   const byTable = Object.fromEntries(rows.map((r) => [r.table_name, r.is_nullable]));
-  const broken = ['employee', 'employer'].filter((t) => byTable[t] !== 'NO');
+  const broken = tables.filter((t) => byTable[t] !== 'NO');
 
   if (broken.length) {
     throw new Error(
       `auth_subject must be NOT NULL on ${broken.join(' and ')} (found: ` +
       broken.map((t) => `${t}=${byTable[t] ?? 'column missing'}`).join(', ') + '). ' +
-      'Migration 033-auth-subject-not-null.sql did not take effect — most likely because ' +
+      'Migration 033 (employee, employer) or 035 (recruiters) did not take effect — most likely because ' +
       'rows with a NULL auth_subject exist, which ALTER ... SET NOT NULL refuses. ' +
       'Those rows cannot be authorized by any code path. Clear them (or assign subjects) ' +
       'and restart. Refusing to start rather than serve unauthorizable records.'
     );
   }
 
-  console.log('✅ Invariant verified: auth_subject is NOT NULL on employee and employer');
+  // A mediator has no login until they accept an invitation, so for mediators the rule is
+  // that no ACTIVE row may lack one (migration 036).
+  const [[check]] = await sequelize.query(`
+    SELECT count(*)::int AS n FROM pg_constraint
+    WHERE conname = 'mediators_active_is_bound' AND conrelid = 'mediators'::regclass AND convalidated
+  `);
+  if (check.n !== 1) {
+    throw new Error(
+      'The mediators_active_is_bound constraint is missing: migration 036 did not take effect. ' +
+      'Refusing to start rather than allow an active mediator with no login bound.'
+    );
+  }
+
+  console.log('✅ Invariant verified: auth_subject is NOT NULL on employee, employer and recruiters, and on every active mediator');
 }
 
 // Start server with automatic migrations

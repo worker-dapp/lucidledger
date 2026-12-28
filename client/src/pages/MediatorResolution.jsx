@@ -25,6 +25,7 @@ const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.
 const MediatorResolution = () => {
   const { user, isAuthenticated, login, smartWalletClient, smartWalletAddress } = useAuth();
   const [isAuthorized, setIsAuthorized] = useState(false);
+  const [isPending, setIsPending] = useState(false);
   const [mediatorData, setMediatorData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [disputedContracts, setDisputedContracts] = useState([]);
@@ -46,10 +47,11 @@ const MediatorResolution = () => {
   // Get user's email from Privy
   const userEmail = user?.email?.address?.toLowerCase() || "";
 
-  // Check if user's email is in the mediators whitelist
+  // Is this login an active mediator, or one waiting for an admin to confirm it?
   useEffect(() => {
     const checkAuthorization = async () => {
-      if (!isAuthenticated || !userEmail) {
+      setIsPending(false);
+      if (!isAuthenticated) {
         setIsAuthorized(false);
         setLoading(false);
         return;
@@ -60,18 +62,9 @@ const MediatorResolution = () => {
         if (response.success && response.isMediator) {
           setIsAuthorized(true);
           setMediatorData(response.data);
-
-          // If mediator doesn't have wallet address saved yet, update it
-          if (!response.data.wallet_address && smartWalletAddress) {
-            try {
-              await apiService.updateMediatorWallet(userEmail, smartWalletAddress);
-              console.log("Mediator wallet address updated");
-            } catch (err) {
-              console.error("Failed to update mediator wallet:", err);
-            }
-          }
         } else {
           setIsAuthorized(false);
+          setIsPending(!!response.pending);
         }
       } catch (error) {
         console.error("Error checking mediator status:", error);
@@ -82,7 +75,7 @@ const MediatorResolution = () => {
     };
 
     checkAuthorization();
-  }, [isAuthenticated, userEmail, smartWalletAddress]);
+  }, [isAuthenticated, user?.id]);
 
   // Fetch disputed contracts assigned to this mediator
   useEffect(() => {
@@ -288,6 +281,27 @@ const MediatorResolution = () => {
           >
             Log In
           </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isPending) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="bg-white rounded-xl border border-gray-200 p-8 max-w-md text-center">
+          <Shield className="h-12 w-12 text-[#0D3B66] mx-auto mb-4" />
+          <h1 className="text-xl font-semibold text-gray-800 mb-2">
+            Waiting for Confirmation
+          </h1>
+          <p className="text-gray-600 mb-6">
+            You have accepted your invitation. An administrator needs to confirm your account
+            before you can be assigned disputes.
+          </p>
+          <LogoutButton className="flex items-center gap-2 px-4 py-2 mx-auto text-sm text-gray-600 hover:text-gray-800 hover:bg-gray-100 rounded-lg transition-colors border border-gray-200">
+            <LogOut className="h-4 w-4" />
+            Sign Out
+          </LogoutButton>
         </div>
       </div>
     );

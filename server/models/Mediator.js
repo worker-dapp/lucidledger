@@ -5,6 +5,13 @@ module.exports = (sequelize, DataTypes) => {
       primaryKey: true,
       autoIncrement: true
     },
+    // The verified login (JWT `sub`), bound when an invitation is accepted. Identity;
+    // email and phone are contact details.
+    auth_subject: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      unique: true
+    },
     email: {
       type: DataTypes.STRING(255),
       allowNull: false,
@@ -29,7 +36,20 @@ module.exports = (sequelize, DataTypes) => {
     status: {
       type: DataTypes.STRING(20),
       allowNull: false,
-      defaultValue: 'active'
+      defaultValue: 'invited'
+    },
+    invited_email: {
+      type: DataTypes.STRING(255),
+      allowNull: true
+    },
+    invitation_token_hash: {
+      type: DataTypes.STRING(64),
+      allowNull: true,
+      unique: true
+    },
+    invitation_expires_at: {
+      type: DataTypes.DATE,
+      allowNull: true
     }
   }, {
     tableName: 'mediators',

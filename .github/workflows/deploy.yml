@@ -158,6 +158,10 @@ jobs:
         # Admin Configuration
         ADMIN_EMAILS=${{ vars.ADMIN_EMAILS }}
 
+        # Outgoing email (Resend). Optional: unset means invitation links are copied by hand
+        RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}
+        EMAIL_FROM=${{ vars.EMAIL_FROM }}
+
         # QR Oracle
         QR_ORACLE_ADDRESS=${{ vars.QR_ORACLE_ADDRESS }}
         ORACLE_BACKEND_ADDRESS=${{ vars.ORACLE_BACKEND_ADDRESS }}

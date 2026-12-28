@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle,
+  Copy,
   Loader2,
   LogOut,
+  Mail,
   Plus,
   Shield,
   Trash2,
@@ -20,6 +22,18 @@ import { parseAAError } from "../contracts/aaClient";
 import { getOnChainAdminAddress } from "../contracts/adminUtils";
 import { useAuth } from "../hooks/useAuth";
 import LogoutButton from "../components/LogoutButton";
+
+const STATUS_BADGES = {
+  invited: { label: "invited", className: "bg-blue-100 text-blue-700" },
+  pending_confirmation: { label: "needs confirmation", className: "bg-amber-100 text-amber-700" },
+  active: { label: "active", className: "bg-green-100 text-green-700" },
+  inactive: { label: "inactive", className: "bg-gray-100 text-gray-600" },
+};
+
+const displayName = (mediator) =>
+  mediator.first_name && mediator.last_name
+    ? `${mediator.first_name} ${mediator.last_name}`
+    : mediator.email;
 
 const AdminMediators = () => {
   const { user, login, smartWalletClient, smartWalletAddress } = useAuth();
@@ -37,8 +51,11 @@ const AdminMediators = () => {
     email: "",
     first_name: "",
     last_name: "",
-    phone_number: "",
   });
+  // The latest invitation link. Shown once: the server keeps only a hash of it.
+  const [invitation, setInvitation] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const [busyId, setBusyId] = useState(null);
 
   // On-chain admin wallet mismatch detection
   const [onChainAdmin, setOnChainAdmin] = useState(null);
@@ -145,45 +162,91 @@ const AdminMediators = () => {
     fetchAdminData();
   }, [user, smartWalletAddress, isAdmin, adminCheckComplete]);
 
-  const handleAddMediator = async (e) => {
+  const flash = (message) => {
+    setSuccess(message);
+    setTimeout(() => setSuccess(""), 3000);
+  };
+
+  const replaceMediator = (updated) =>
+    setMediators((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+
+  const showInvitation = (mediator, link) => {
+    setCopied(false);
+    setInvitation({ mediatorId: mediator.id, email: mediator.invited_email, ...link });
+  };
+
+  const handleInvite = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     setError("");
     setSuccess("");
 
     try {
-      const response = await apiService.createMediator(newMediator);
-      if (response.success) {
-        setMediators([response.data, ...mediators]);
-        setNewMediator({ email: "", first_name: "", last_name: "", phone_number: "" });
-        setShowAddForm(false);
-        setSuccess("Mediator added successfully");
-        setTimeout(() => setSuccess(""), 3000);
-      }
+      const response = await apiService.inviteMediator(newMediator);
+      setMediators((prev) => [response.data, ...prev]);
+      showInvitation(response.data, response.invitation);
+      setNewMediator({ email: "", first_name: "", last_name: "" });
+      setShowAddForm(false);
     } catch (err) {
-      console.error("Error adding mediator:", err);
-      setError(err.message || "Failed to add mediator");
+      console.error("Error inviting mediator:", err);
+      setError(err.message || "Failed to invite mediator");
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleToggleStatus = async (mediator) => {
-    const newStatus = mediator.status === "active" ? "inactive" : "active";
-
+  const handleCopy = async () => {
     try {
-      const response = await apiService.updateMediator(mediator.id, { status: newStatus });
-      if (response.success) {
-        setMediators(mediators.map(m =>
-          m.id === mediator.id ? { ...m, status: newStatus } : m
-        ));
-        setSuccess(`Mediator ${newStatus === "active" ? "activated" : "deactivated"}`);
-        setTimeout(() => setSuccess(""), 3000);
-      }
+      await navigator.clipboard.writeText(invitation.url);
+      setCopied(true);
+    } catch {
+      setError("Could not copy automatically. Select the link and copy it instead.");
+    }
+  };
+
+  // Runs one action on one mediator, with its buttons disabled meanwhile.
+  const runAction = async (mediator, action, message) => {
+    setBusyId(mediator.id);
+    setError("");
+    try {
+      const response = await action();
+      replaceMediator(response.data);
+      // Any change to a mediator makes the link on screen out of date.
+      setInvitation((prev) => (prev?.mediatorId === mediator.id ? null : prev));
+      if (response.invitation) showInvitation(response.data, response.invitation);
+      if (message) flash(message);
     } catch (err) {
       console.error("Error updating mediator:", err);
       setError(err.message || "Failed to update mediator");
+    } finally {
+      setBusyId(null);
     }
+  };
+
+  const handleReinvite = (mediator) =>
+    runAction(mediator, () => apiService.reinviteMediator(mediator.id));
+
+  const handleRevoke = (mediator) =>
+    runAction(
+      mediator,
+      () => apiService.revokeMediatorInvitation(mediator.id),
+      mediator.status === "invited" ? "Invitation revoked" : "Mediator rejected"
+    );
+
+  const handleConfirm = (mediator) =>
+    runAction(
+      mediator,
+      () => apiService.confirmMediator(mediator.id, mediator.wallet_address),
+      "Mediator confirmed"
+    );
+
+  const handleToggleStatus = (mediator) => {
+    const status = mediator.status === "active" ? "inactive" : "active";
+    return runAction(
+      mediator,
+      () => apiService.updateMediator(mediator.id, { status }),
+      status === "active" ? "Mediator activated" : "Mediator deactivated"
+    );
   };
 
   const handleDelete = async (mediator) => {
@@ -191,13 +254,12 @@ const AdminMediators = () => {
       return;
     }
 
+    setError("");
     try {
-      const response = await apiService.deleteMediator(mediator.id);
-      if (response.success) {
-        setMediators(mediators.filter(m => m.id !== mediator.id));
-        setSuccess("Mediator deleted successfully");
-        setTimeout(() => setSuccess(""), 3000);
-      }
+      await apiService.deleteMediator(mediator.id);
+      setMediators((prev) => prev.filter((m) => m.id !== mediator.id));
+      setInvitation((prev) => (prev?.mediatorId === mediator.id ? null : prev));
+      flash("Mediator deleted successfully");
     } catch (err) {
       console.error("Error deleting mediator:", err);
       setError(err.message || "Failed to delete mediator");
@@ -343,7 +405,7 @@ const AdminMediators = () => {
                   Admin: Mediator Management
                 </h1>
                 <p className="text-sm text-gray-500">
-                  Add, remove, and manage approved mediators
+                  Invite, confirm, and manage mediators
                 </p>
               </div>
             </div>
@@ -400,24 +462,28 @@ const AdminMediators = () => {
           </div>
         )}
 
-        {/* Add Mediator Button */}
+        {/* Invite Mediator Button */}
         <div className="mb-6">
           <button
             onClick={() => setShowAddForm(!showAddForm)}
             className="flex items-center gap-2 px-4 py-2 bg-[#0D3B66] text-white rounded-lg hover:bg-[#0a2d4d] transition-colors"
           >
             <Plus className="h-4 w-4" />
-            Add Mediator
+            Invite Mediator
           </button>
         </div>
 
-        {/* Add Mediator Form */}
+        {/* Invite Mediator Form */}
         {showAddForm && (
           <div className="mb-6 bg-white rounded-xl border border-gray-200 p-6">
             <h2 className="text-lg font-semibold text-[#0D3B66] mb-4">
-              Add New Mediator
+              Invite a Mediator
             </h2>
-            <form onSubmit={handleAddMediator} className="space-y-4">
+            <p className="text-sm text-gray-500 mb-4">
+              They get a link that works once and expires in 7 days. When they accept, their verified
+              email, phone and wallet appear here for you to confirm.
+            </p>
+            <form onSubmit={handleInvite} className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -430,18 +496,6 @@ const AdminMediators = () => {
                     onChange={(e) => setNewMediator({ ...newMediator, email: e.target.value })}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#0D3B66] focus:border-transparent"
                     placeholder="mediator@example.com"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Phone Number
-                  </label>
-                  <input
-                    type="tel"
-                    value={newMediator.phone_number}
-                    onChange={(e) => setNewMediator({ ...newMediator, phone_number: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#0D3B66] focus:border-transparent"
-                    placeholder="+1234567890"
                   />
                 </div>
                 <div>
@@ -478,12 +532,12 @@ const AdminMediators = () => {
                   {submitting ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Adding...
+                      Creating...
                     </>
                   ) : (
                     <>
-                      <Plus className="h-4 w-4" />
-                      Add Mediator
+                      <Mail className="h-4 w-4" />
+                      Create Invitation
                     </>
                   )}
                 </button>
@@ -496,6 +550,42 @@ const AdminMediators = () => {
                 </button>
               </div>
             </form>
+          </div>
+        )}
+
+        {/* Invitation link */}
+        {invitation && (
+          <div className="mb-6 bg-white rounded-xl border border-blue-200 p-6">
+            <div className="flex items-start justify-between gap-4">
+              <h2 className="text-lg font-semibold text-[#0D3B66]">Invitation for {invitation.email}</h2>
+              <button onClick={() => setInvitation(null)} aria-label="Close" className="text-gray-400 hover:text-gray-600">
+                <XCircle className="h-5 w-5" />
+              </button>
+            </div>
+            <p className={`text-sm mt-1 mb-3 ${invitation.email_failed ? "text-red-600" : "text-gray-600"}`}>
+              {invitation.email_sent
+                ? "Emailed. You can also copy the link and send it yourself."
+                : invitation.email_failed
+                ? "The email could not be sent. Copy the link and send it yourself."
+                : "Copy this link and send it to them."}{" "}
+              It is only shown now; if you lose it, create a new one.
+            </p>
+            <div className="flex gap-2">
+              <input
+                readOnly
+                aria-label="Invitation link"
+                value={invitation.url}
+                onFocus={(e) => e.target.select()}
+                className="flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg text-xs font-mono bg-gray-50"
+              />
+              <button
+                onClick={handleCopy}
+                className="flex items-center gap-2 px-4 py-2 bg-[#0D3B66] text-white rounded-lg hover:bg-[#0a2d4d] transition-colors"
+              >
+                {copied ? <CheckCircle className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                {copied ? "Copied" : "Copy link"}
+              </button>
+            </div>
           </div>
         )}
 
@@ -527,9 +617,8 @@ const AdminMediators = () => {
               {activeMediators.length === 0 && (
                 <div className="px-6 py-3 bg-amber-50 border-b border-amber-200">
                   <p className="text-sm text-amber-800">
-                    <strong>No mediators available for assignment.</strong> Mediators must log in to{" "}
-                    <code className="bg-amber-100 px-1 rounded">/resolve-disputes</code> at least once
-                    to register their wallet address before they can be assigned to disputes.
+                    <strong>No mediators available for assignment.</strong> Invite a mediator, then confirm
+                    them below once they accept.
                   </p>
                 </div>
               )}
@@ -605,88 +694,133 @@ const AdminMediators = () => {
         <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
           <div className="px-6 py-4 border-b border-gray-200">
             <h2 className="text-lg font-semibold text-[#0D3B66]">
-              Approved Mediators
+              Mediators
             </h2>
             <p className="text-sm text-gray-500">
-              {mediators.length} mediator(s) registered
+              {activeMediators.length} active, {mediators.length} in total
             </p>
           </div>
 
           {mediators.length === 0 ? (
             <div className="px-6 py-12 text-center text-gray-500">
               <Shield className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-              <p>No mediators registered yet.</p>
+              <p>No mediators yet.</p>
               <p className="text-sm mt-1">
-                Click "Add Mediator" to register your first mediator.
+                Click "Invite Mediator" to send your first invitation.
               </p>
             </div>
           ) : (
             <div className="divide-y divide-gray-100">
-              {mediators.map((mediator) => (
-                <div
-                  key={mediator.id}
-                  className="px-6 py-4 flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-4">
-                    <div className={`w-10 h-10 rounded-full flex items-center justify-center ${
-                      mediator.status === "active"
-                        ? "bg-green-100 text-green-600"
-                        : "bg-gray-100 text-gray-400"
-                    }`}>
-                      {mediator.status === "active" ? (
-                        <UserCheck className="h-5 w-5" />
-                      ) : (
-                        <UserX className="h-5 w-5" />
-                      )}
-                    </div>
-                    <div>
-                      <p className="font-medium text-[#0D3B66]">
-                        {mediator.first_name && mediator.last_name
-                          ? `${mediator.first_name} ${mediator.last_name}`
-                          : mediator.email}
-                      </p>
-                      <p className="text-sm text-gray-500">{mediator.email}</p>
-                      {mediator.wallet_address ? (
-                        <p className="text-xs text-gray-400 font-mono">
-                          {mediator.wallet_address.slice(0, 10)}...{mediator.wallet_address.slice(-8)}
-                        </p>
-                      ) : (
-                        <p className="text-xs text-amber-600">
-                          ⚠ No wallet — mediator must log in to /resolve-disputes first
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className={`px-2.5 py-1 rounded-full text-xs font-medium ${
-                      mediator.status === "active" && mediator.wallet_address
-                        ? "bg-green-100 text-green-700"
-                        : mediator.status === "active"
-                        ? "bg-amber-100 text-amber-700"
-                        : "bg-gray-100 text-gray-600"
-                    }`}>
-                      {mediator.status === "active" && !mediator.wallet_address ? "needs login" : mediator.status}
-                    </span>
-                    <button
-                      onClick={() => handleToggleStatus(mediator)}
-                      className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+              {mediators.map((mediator) => {
+                const badge = STATUS_BADGES[mediator.status] || STATUS_BADGES.inactive;
+                const busy = busyId === mediator.id;
+                const isPending = mediator.status === "pending_confirmation";
+                const isInvited = mediator.status === "invited";
+                const isInactive = mediator.status === "inactive";
+                const expires = mediator.invitation_expires_at && new Date(mediator.invitation_expires_at);
+                const expired = isInvited && expires && expires < new Date();
+                const otherEmail =
+                  isPending && mediator.invited_email && mediator.invited_email !== mediator.email;
+                const actionClass =
+                  "px-3 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-50";
+
+                return (
+                  <div
+                    key={mediator.id}
+                    className="px-6 py-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between"
+                  >
+                    <div className="flex items-start gap-4 min-w-0">
+                      <div className={`w-10 h-10 rounded-full flex-shrink-0 flex items-center justify-center ${
                         mediator.status === "active"
-                          ? "bg-yellow-100 text-yellow-700 hover:bg-yellow-200"
-                          : "bg-green-100 text-green-700 hover:bg-green-200"
-                      }`}
-                    >
-                      {mediator.status === "active" ? "Deactivate" : "Activate"}
-                    </button>
-                    <button
-                      onClick={() => handleDelete(mediator)}
-                      className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                      title="Delete mediator"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                          ? "bg-green-100 text-green-600"
+                          : "bg-gray-100 text-gray-400"
+                      }`}>
+                        {isInactive ? <UserX className="h-5 w-5" /> : <UserCheck className="h-5 w-5" />}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-medium text-[#0D3B66]">{displayName(mediator)}</p>
+                        <p className="text-sm text-gray-500 break-all">
+                          {mediator.email}
+                          {mediator.phone_number && ` · ${mediator.phone_number}`}
+                        </p>
+                        {mediator.wallet_address && (
+                          <p className="text-xs text-gray-400 font-mono break-all">{mediator.wallet_address}</p>
+                        )}
+                        {otherEmail && (
+                          <p className="text-sm text-amber-700 mt-1">
+                            You invited {mediator.invited_email}, but a different email accepted. Check that
+                            this is the right person before confirming.
+                          </p>
+                        )}
+                        {isPending && (
+                          <p className="text-sm text-gray-600 mt-1">
+                            Confirm that these details are theirs. This wallet will be able to decide where
+                            disputed escrow goes.
+                          </p>
+                        )}
+                        {isInvited && expires && (
+                          <p className={`text-xs mt-1 ${expired ? "text-red-600" : "text-gray-500"}`}>
+                            {expired ? "Invitation expired" : "Invitation expires"} {expires.toLocaleDateString()}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 md:justify-end flex-shrink-0">
+                      <span className={`px-2.5 py-1 rounded-full text-xs font-medium ${badge.className}`}>
+                        {expired ? "expired" : badge.label}
+                      </span>
+                      {isPending && (
+                        <button
+                          disabled={busy}
+                          onClick={() => handleConfirm(mediator)}
+                          className={`${actionClass} bg-green-600 text-white hover:bg-green-700`}
+                        >
+                          Confirm
+                        </button>
+                      )}
+                      {(isInvited || isInactive) && (
+                        <button
+                          disabled={busy}
+                          onClick={() => handleReinvite(mediator)}
+                          className={`${actionClass} bg-blue-100 text-blue-700 hover:bg-blue-200`}
+                        >
+                          New invitation
+                        </button>
+                      )}
+                      {(isInvited || isPending) && (
+                        <button
+                          disabled={busy}
+                          onClick={() => handleRevoke(mediator)}
+                          className={`${actionClass} bg-yellow-100 text-yellow-700 hover:bg-yellow-200`}
+                        >
+                          {isInvited ? "Revoke" : "Reject"}
+                        </button>
+                      )}
+                      {(mediator.status === "active" || (isInactive && mediator.has_login)) && (
+                        <button
+                          disabled={busy}
+                          onClick={() => handleToggleStatus(mediator)}
+                          className={`${actionClass} ${
+                            isInactive
+                              ? "bg-green-100 text-green-700 hover:bg-green-200"
+                              : "bg-yellow-100 text-yellow-700 hover:bg-yellow-200"
+                          }`}
+                        >
+                          {isInactive ? "Activate" : "Deactivate"}
+                        </button>
+                      )}
+                      <button
+                        disabled={busy}
+                        onClick={() => handleDelete(mediator)}
+                        className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                        title="Delete mediator"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

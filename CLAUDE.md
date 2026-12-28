@@ -59,7 +59,7 @@ This is a job marketplace platform with **two user roles**:
 - Self-dealing prevented by backend validation (cannot apply to own jobs)
 
 **Additional roles**:
-- **Mediators**: Resolve disputed contracts (DB-backed role, managed by admin)
+- **Mediators**: Resolve disputed contracts (DB-backed role, invited and confirmed by admin)
 - **Admins**: Approve employers, manage mediators, deploy factory contracts (email-based via `ADMIN_EMAILS` env var)
 
 **Role Navigation**: Role is stored in `localStorage` as `userRole` or `pendingRole` and determines:
@@ -98,7 +98,7 @@ This is a job marketplace platform with **two user roles**:
 ### Identity & Authorization (read this before touching any controller)
 
 **`auth_subject` is the only identity.** It stores the verified JWT `sub` (the Privy DID),
-is `NOT NULL` on `employee` and `employer`, and is written at record creation from the
+is `NOT NULL` on `employee`, `employer` and `recruiters`, and is written at record creation from the
 verified token. Authorization resolves the caller's record from it and from nothing else.
 
 ```js
@@ -118,15 +118,20 @@ const caller = await resolveEmployer(req);   // keyed on req.authSubject, set by
 logs per-file errors and continues, so a failed migration alone does not stop the server —
 that assertion is what makes the guarantee real. Do not remove it.
 
-`recruiters` also carry `auth_subject` (migration 034), written at self-signup; `resolveRecruiter`
-keys on it. It is still nullable: NOT NULL and the invariant check follow in the mediator half of
-#176. Recruiter email and phone are copied from the verified Privy login (`req.user.email` /
+`recruiters` carry `auth_subject` too (migrations 034 and 035), written at self-signup;
+`resolveRecruiter` keys on it. Recruiter email and phone are copied from the verified Privy login (`req.user.email` /
 `req.user.phone`), never from the body, and signup requires both.
 
-`mediators` have no `auth_subject` yet and are still resolved by the Privy-verified email,
-because an admin creates those rows before the person first logs in (#176 replaces this with
-an invitation). Match email with **case-insensitive equality, never `Op.iLike`** — `_` is a
-LIKE wildcard and a legal email character.
+`mediators` join by invitation (migration 036): `invited → pending_confirmation → active`, or
+`inactive`. An admin creates a single-use link that expires in 7 days; accepting it binds the
+caller's `auth_subject`, with email, phone and smart wallet all read from the Privy login, and
+an admin then confirms. `resolveMediator` keys on `auth_subject` and returns active rows only.
+`auth_subject` is nullable here, so the startup invariant checks the `mediators_active_is_bound`
+constraint instead. There is no endpoint to change a mediator's wallet: deactivate and send a new
+invitation, so an admin confirms it again. Only the token's hash is stored, and invitation email
+is optional (`RESEND_API_KEY`, `EMAIL_FROM`); without it the admin copies the link.
+
+No role is resolved by email. The only identity check on email is admin (`ADMIN_EMAILS`).
 
 **Unfixed security issues are private.** They live as GitHub Security Advisories (Security
 tab), not as public issues; the public issues are redacted stubs. Add new ones the same way.
@@ -149,7 +154,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 033)
+- SQL files in `server/migrations/` (001 through 036)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -191,6 +196,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 
 # Mediator (self-validates via DB)
 /resolve-disputes      → MediatorResolution
+/mediator-invitation   → MediatorInvitation (accept an invitation link)
 
 # Admin (self-validates via ADMIN_EMAILS)
 /admin                 → AdminDashboard

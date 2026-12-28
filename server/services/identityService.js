@@ -44,27 +44,15 @@ const resolveEmployer = (req, options = {}) => {
   return resolveRecord(Employer, { authSubject: req.authSubject }, options);
 };
 
-// Resolve the calling Mediator record from the verified identity.
-//
-// Mediators have no auth_subject column: an admin creates the row before the person
-// first logs in, so there is no verified subject to bind at creation time. They are
-// therefore matched on the Privy-verified email (req.user.email, set by verifyToken
-// from a server-side lookup keyed by the JWT sub) — still server-derived, never
-// client-supplied. #176 replaces this with an invitation that binds auth_subject.
-//
-// Case-insensitive EQUALITY, not iLike. Under iLike the caller's own email becomes a
-// LIKE *pattern*, and `_` — a legal, common local-part character — matches any single
-// character. A verified `j_ne.doe@x.com` would resolve as the mediator `jane.doe@x.com`.
-const resolveMediator = async (req) => {
-  const email = req.user?.email;
-  if (!email) return null;
-  const { Mediator, sequelize } = require('../models');
-  return Mediator.findOne({
-    where: sequelize.and(
-      sequelize.where(sequelize.fn('lower', sequelize.col('email')), email.toLowerCase()),
-      { status: 'active' }
-    )
-  });
+// Resolve the calling Mediator record from the verified subject. Only an active mediator
+// resolves: accepting an invitation binds auth_subject, but grants nothing until an admin
+// confirms it. They used to be matched on verified email, which made the role follow an
+// inbox rather than a person (#176).
+// Pass { transaction } when called inside an open transaction.
+const resolveMediator = (req, options = {}) => {
+  if (!req.authSubject) return Promise.resolve(null);
+  const { Mediator } = require('../models');
+  return Mediator.findOne({ where: { auth_subject: req.authSubject, status: 'active' }, ...options });
 };
 
 // Resolve the calling Recruiter record from the verified subject. Only an active

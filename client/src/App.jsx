@@ -17,6 +17,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import UserProfile from "./pages/UserProfile";
 import EmployerSupportCenter from "./EmployerPages/EmployerSupportCenter";
 import MediatorResolution from "./pages/MediatorResolution";
+import MediatorInvitation from "./pages/MediatorInvitation";
 import RecruiterLandingPage from "./pages/RecruiterLandingPage";
 import RecruiterLayout from "./RecruiterPages/RecruiterLayout";
 import RecruiterDashboard from "./RecruiterPages/RecruiterDashboard";
@@ -487,6 +488,7 @@ const App = () => {
 
             {/* Mediator Route - Self-validates via DB-backed mediator list */}
             <Route path="/resolve-disputes" element={<MediatorResolution />} />
+            <Route path="/mediator-invitation" element={<MediatorInvitation />} />
 
             {/* Recruiter Routes - Self-signup, DB-backed */}
             <Route path="/recruiter" element={<RecruiterLandingPage />} />

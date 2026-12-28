@@ -83,6 +83,7 @@ Set these in your GitHub repository settings (`Settings > Secrets and variables 
 - `DB_USER`: Production database user
 - `DB_PASSWORD`: Production database password
 - `PRIVY_APP_SECRET`: Privy app secret (server-side)
+- `RESEND_API_KEY`: Resend API key for invitation emails (optional)
 
 **Variables** (non-sensitive config):
 - `VITE_PRIVY_APP_ID`: Privy app ID (used by both client and server)
@@ -97,6 +98,7 @@ Set these in your GitHub repository settings (`Settings > Secrets and variables 
 - `VITE_FACTORY_ADDRESS`: WorkContractFactory address
 - `VITE_ADMIN_EMAILS`: Admin email addresses (client-side gating)
 - `ADMIN_EMAILS`: Admin email addresses (server-side verification)
+- `EMAIL_FROM`: Sender for invitation emails, e.g. `Lucid Ledger <admin@lucidledger.co>` (optional; needs the domain verified in Resend)
 
 ### 2. Manual Production Setup (if not using GitHub Actions)
 Create `client/.env` on production server:
