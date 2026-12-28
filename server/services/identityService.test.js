@@ -175,9 +175,12 @@ test('mediator email matching must not treat the caller email as a pattern', () 
 // opening a connection. Beyond the wasted work, this is what lets the authorization
 // layer's tests exercise the no-role path offline.
 
-const { resolveEmployee, resolveEmployer } = require('./identityService');
+const { resolveEmployee, resolveEmployer, resolveRecruiter } = require('./identityService');
 
-test('resolveEmployee/resolveEmployer return null for a subjectless request, without loading models', async () => {
+test('resolveEmployee/resolveEmployer/resolveRecruiter return null for a subjectless request, without loading models', async () => {
+  assert.strictEqual(await resolveRecruiter({}), null);
+  // A verified email alone is not an identity: recruiters used to resolve from it.
+  assert.strictEqual(await resolveRecruiter({ user: { email: 'recruiter@x.com' } }), null);
   assert.strictEqual(await resolveEmployee({}), null);
   assert.strictEqual(await resolveEmployer({}), null);
   assert.strictEqual(await resolveEmployee({ authSubject: null }), null);
@@ -187,4 +190,22 @@ test('resolveEmployee/resolveEmployer return null for a subjectless request, wit
   // either resolver had loaded it, it would be in the require cache by now.
   const loaded = Object.keys(require.cache).some((k) => k.endsWith('/models/index.js'));
   assert.strictEqual(loaded, false, 'the model layer must not be required to answer "no subject"');
+});
+
+// --- Recruiters resolve by login, not by email (#176) -------------------------------
+//
+// Recruiters were matched on the Privy-verified email, which tied the role to an inbox
+// and left phone-only logins unable to sign up. They now resolve from auth_subject like
+// employee/employer. Pin that the email path does not come back.
+
+test('resolveRecruiter keys on auth_subject and never on email', () => {
+  const src = require('node:fs').readFileSync(__dirname + '/identityService.js', 'utf8');
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const start = code.indexOf('const resolveRecruiter');
+  assert.ok(start !== -1, 'resolveRecruiter should exist');
+  const resolver = code.slice(start, code.indexOf('};', start));
+
+  assert.ok(/auth_subject:\s*req\.authSubject/.test(resolver), 'resolveRecruiter should match auth_subject');
+  assert.ok(/status:\s*'active'/.test(resolver), 'only an active recruiter resolves');
+  assert.ok(!/email/.test(resolver), 'resolveRecruiter must not consult email');
 });

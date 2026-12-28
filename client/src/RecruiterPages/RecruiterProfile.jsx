@@ -1,21 +1,32 @@
 import React, { useEffect, useState } from "react";
 import { Save, AlertCircle, CheckCircle } from "lucide-react";
 import apiService from "../services/api";
+import { useAuth } from "../hooks/useAuth";
+import LinkedContactField from "../components/LinkedContactField";
 import { useRecruiter } from "./RecruiterContext";
 
 const RecruiterProfile = () => {
-  const { recruiterId, recruiterData, isLoading } = useRecruiter();
-  const [form, setForm] = useState({ first_name: "", last_name: "", phone_number: "", agency_name: "" });
+  const { recruiterId, recruiterData, setRecruiterData, isLoading } = useRecruiter();
+  const [form, setForm] = useState({ first_name: "", last_name: "", agency_name: "" });
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState(null);
+
+  // Email and phone are edited on the Privy login (verified by one-time code);
+  // RecruiterLayout copies them onto the profile once they change.
+  const accountCallbacks = {
+    onError: (err) => {
+      console.error("Account link/update error:", err);
+      setError("That could not be linked. It may already belong to another login.");
+    },
+  };
+  const { user, linkEmail, linkPhone, updateEmail, updatePhone } = useAuth(accountCallbacks, accountCallbacks);
 
   useEffect(() => {
     if (recruiterData) {
       setForm({
         first_name: recruiterData.first_name || "",
         last_name: recruiterData.last_name || "",
-        phone_number: recruiterData.phone_number || "",
         agency_name: recruiterData.agency_name || "",
       });
     }
@@ -33,11 +44,12 @@ const RecruiterProfile = () => {
     setSaving(true);
     setError(null);
     try {
-      await apiService.updateRecruiter(recruiterId, form);
+      const res = await apiService.updateMyRecruiterProfile(form);
+      if (res?.data) setRecruiterData(res.data);
       setSuccess(true);
     } catch (err) {
       console.error("Error updating profile:", err);
-      setError("Failed to save profile. Please try again.");
+      setError(err?.message || "Failed to save profile. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -89,28 +101,8 @@ const RecruiterProfile = () => {
             />
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Phone Number</label>
-            <input
-              name="phone_number"
-              value={form.phone_number}
-              onChange={handleChange}
-              placeholder="+1 (555) 000-0000"
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D3B66]"
-            />
-          </div>
-
-          {recruiterData?.email && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-              <input
-                value={recruiterData.email}
-                disabled
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-gray-50 text-gray-400 cursor-not-allowed"
-              />
-              <p className="text-xs text-gray-400 mt-1">Email cannot be changed here. Update it via your login settings.</p>
-            </div>
-          )}
+          <LinkedContactField label="Email" value={user?.email?.address} onLink={linkEmail} onChange={updateEmail} linkLabel="+ Link Email Address" />
+          <LinkedContactField label="Phone Number" value={user?.phone?.number} onLink={linkPhone} onChange={updatePhone} linkLabel="+ Link Phone Number" />
 
           {error && (
             <div className="flex items-center gap-2 text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-3 text-sm">

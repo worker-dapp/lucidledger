@@ -5,10 +5,12 @@ const { declarePolicy } = require('../middleware/authorize');
 
 const router = express.Router();
 
-// Static routes must come before /:id to avoid shadowing
 router.get('/me', verifyToken,
-  declarePolicy('handlerEnforced', { reason: 'returns only the caller\'s own record, resolved by verified email' }),
+  declarePolicy('handlerEnforced', { reason: 'returns only the caller\'s own record, resolved by auth subject' }),
   RecruiterController.getMyRecruiterProfile);
+router.put('/me', verifyToken,
+  declarePolicy('handlerEnforced', { reason: 'updates only the caller\'s own record, resolved by auth subject' }),
+  RecruiterController.updateMyRecruiterProfile);
 router.get('/fee-payments/employer', verifyToken, declarePolicy('scopedList'),
   RecruiterController.getEmployerFeePayments);
 router.get('/fee-payments/recruiter', verifyToken, declarePolicy('scopedList'),
@@ -22,8 +24,5 @@ router.get('/', verifyToken, requireApprovedEmployer,
   declarePolicy('handlerEnforced', { reason: 'recruiter directory for approved employers; returns directory fields only' }),
   RecruiterController.getAllRecruiters);
 router.post('/', verifyToken, declarePolicy('ownerFromCaller'), RecruiterController.createRecruiter);
-
-// Profile (/:id must come after all static routes)
-router.put('/:id', verifyToken, RecruiterController.updateRecruiter);
 
 module.exports = router;

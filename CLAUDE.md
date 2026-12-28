@@ -118,10 +118,15 @@ const caller = await resolveEmployer(req);   // keyed on req.authSubject, set by
 logs per-file errors and continues, so a failed migration alone does not stop the server —
 that assertion is what makes the guarantee real. Do not remove it.
 
-Roles without an `auth_subject` column (`mediators`, `recruiters`) are still resolved by the
-Privy-verified email, because an admin creates those rows before the person first logs in.
-Match email with **case-insensitive equality, never `Op.iLike`** — `_` is a LIKE wildcard and
-a legal email character.
+`recruiters` also carry `auth_subject` (migration 034), written at self-signup; `resolveRecruiter`
+keys on it. It is still nullable: NOT NULL and the invariant check follow in the mediator half of
+#176. Recruiter email and phone are copied from the verified Privy login (`req.user.email` /
+`req.user.phone`), never from the body, and signup requires both.
+
+`mediators` have no `auth_subject` yet and are still resolved by the Privy-verified email,
+because an admin creates those rows before the person first logs in (#176 replaces this with
+an invitation). Match email with **case-insensitive equality, never `Op.iLike`** — `_` is a
+LIKE wildcard and a legal email character.
 
 **Unfixed security issues are private.** They live as GitHub Security Advisories (Security
 tab), not as public issues; the public issues are redacted stubs. Add new ones the same way.

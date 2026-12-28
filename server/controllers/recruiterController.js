@@ -3,56 +3,80 @@ const { Op } = require('sequelize');
 const { verifyUsdcPayment } = require('../services/txVerificationService');
 const { resolveEmployer, resolveRecruiter } = require('../services/identityService');
 const { scopeToCaller } = require('../middleware/authorize');
+const { pickAllowedFields } = require('../utils/fields');
 
-const ALLOWED_PROFILE_FIELDS = [
-  'first_name', 'last_name', 'phone_number', 'wallet_address', 'agency_name'
-];
+// What a recruiter may edit on their own profile. Email and phone are not here: they
+// are copied from the verified login on every save, never taken from the body.
+const ALLOWED_PROFILE_FIELDS = ['first_name', 'last_name', 'agency_name', 'wallet_address'];
+const REQUIRED_PROFILE_FIELDS = ['first_name', 'last_name', 'agency_name'];
 
 // What the caller sees of their own recruiter record, and what an employer sees in the
-// directory. Phone stays off both: neither the role routing nor assignment needs it.
-const SELF_FIELDS = ['id', 'email', 'first_name', 'last_name', 'agency_name', 'wallet_address', 'status'];
+// directory. auth_subject is on neither (#150); phone stays out of the directory.
+const SELF_FIELDS = ['id', 'email', 'phone_number', 'first_name', 'last_name', 'agency_name', 'wallet_address', 'status'];
 const DIRECTORY_FIELDS = ['id', 'email', 'first_name', 'last_name', 'agency_name', 'status'];
+
+const selfView = (recruiter) => pickAllowedFields(recruiter.get({ plain: true }), SELF_FIELDS);
+
+const isFilled = (value) => typeof value === 'string' && value.trim() !== '';
+
+// A unique-constraint failure on a column other than auth_subject. Email and wallet are
+// UNIQUE, so a second login with the same verified email (only possible for a row from
+// before auth_subject) or someone else's wallet lands here.
+const uniqueConflictMessage = (error) => {
+  if (error.name !== 'SequelizeUniqueConstraintError') return null;
+  const fields = Object.keys(error.fields || {});
+  if (fields.includes('email')) return 'Another recruiter profile already uses this email. Contact support to have it moved to this login.';
+  if (fields.includes('wallet_address')) return 'This wallet is already registered to another recruiter';
+  return 'You already have a recruiter profile';
+};
 
 // Escape LIKE wildcards so a search term matches literally: unescaped, '%' alone lists
 // every recruiter and '_' matches any character.
 const escapeLike = (term) => term.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 class RecruiterController {
-  // Self-signup: create a recruiter profile. The email comes from the verified identity,
-  // never the body. Recruiters are resolved by verified email, so taking it from the body
-  // let anyone register a profile under someone else's address with their own wallet
-  // attached — and collect the fees employers paid to it.
+  // Self-signup. The profile is bound to the caller's login (auth_subject) and its email
+  // and phone are copied from that login, which Privy has verified by one-time code.
+  // Neither comes from the body: taking the email from the body once let anyone
+  // register a profile under someone else's address and collect the fees employers
+  // paid to it (GHSA-v5r2).
   static async createRecruiter(req, res) {
     try {
-      const { first_name, last_name, phone_number, agency_name, wallet_address } = req.body;
       const email = req.user?.email;
+      const phone = req.user?.phone;
 
-      if (!email) {
-        return res.status(400).json({ success: false, message: 'A verified email is required to sign up as a recruiter' });
+      if (!email || !phone) {
+        return res.status(400).json({ success: false, message: 'Link a verified email and phone number to your login before signing up as a recruiter' });
       }
 
-      const existing = await Recruiter.findOne({
-        where: sequelize.where(sequelize.fn('lower', sequelize.col('email')), email.toLowerCase())
-      });
+      const profile = pickAllowedFields(req.body, ALLOWED_PROFILE_FIELDS);
+      if (!REQUIRED_PROFILE_FIELDS.every((key) => isFilled(profile[key]))) {
+        return res.status(400).json({ success: false, message: 'First name, last name and agency name are required' });
+      }
+
+      const existing = await Recruiter.findOne({ where: { auth_subject: req.authSubject } });
       if (existing) {
-        return res.status(409).json({ success: false, message: 'A recruiter with this email already exists' });
+        return res.status(409).json({ success: false, message: 'You already have a recruiter profile' });
       }
 
       const recruiter = await Recruiter.create({
-        email: email.toLowerCase(),
-        first_name,
-        last_name,
-        phone_number,
-        agency_name,
-        // Persist the wallet the signup flow sends. Normalize empty to null: the column is UNIQUE,
-        // so multiple '' would collide, whereas multiple NULLs are allowed. A missing wallet at
-        // signup is backfilled later by the recruiter-side login sync.
-        wallet_address: wallet_address || null,
+        ...profile,
+        auth_subject: req.authSubject,
+        email,
+        phone_number: phone,
+        // Normalize empty to null: the column is UNIQUE, so multiple '' would collide,
+        // whereas multiple NULLs are allowed. A missing wallet at signup is backfilled
+        // later by the recruiter-side login sync.
+        wallet_address: profile.wallet_address || null,
         status: 'active'
       });
 
-      res.status(201).json({ success: true, data: recruiter });
+      res.status(201).json({ success: true, data: selfView(recruiter) });
     } catch (error) {
+      const conflict = uniqueConflictMessage(error);
+      if (conflict) {
+        return res.status(409).json({ success: false, message: conflict });
+      }
       console.error('Error creating recruiter:', error);
       res.status(500).json({ success: false, message: 'Error creating recruiter', error: error.message });
     }
@@ -68,8 +92,7 @@ class RecruiterController {
         return res.status(404).json({ success: false, isRecruiter: false, message: 'No active recruiter found for this account' });
       }
 
-      const data = SELF_FIELDS.reduce((acc, key) => ({ ...acc, [key]: recruiter[key] }), {});
-      res.status(200).json({ success: true, isRecruiter: true, data });
+      res.status(200).json({ success: true, isRecruiter: true, data: selfView(recruiter) });
     } catch (error) {
       console.error('Error checking recruiter:', error);
       res.status(500).json({ success: false, message: 'Error checking recruiter status', error: error.message });
@@ -107,28 +130,31 @@ class RecruiterController {
     }
   }
 
-  // Update recruiter profile (self-update)
-  static async updateRecruiter(req, res) {
+  // Update the caller's own profile. Previously PUT /:id named the row and compared its
+  // email to the caller's; now there is no row to name. Email and phone are refreshed
+  // from the verified login, so linking or changing them in Privy reaches the profile.
+  static async updateMyRecruiterProfile(req, res) {
     try {
-      const recruiter = await Recruiter.findByPk(req.params.id);
+      const recruiter = await resolveRecruiter(req);
       if (!recruiter) {
-        return res.status(404).json({ success: false, message: 'Recruiter not found' });
+        return res.status(404).json({ success: false, message: 'No active recruiter found for this account' });
       }
 
-      // Only allow the recruiter to update their own profile
-      const userEmail = req.user?.email;
-      if (!userEmail || userEmail.toLowerCase() !== recruiter.email.toLowerCase()) {
-        return res.status(403).json({ success: false, message: 'You can only update your own profile' });
+      const updates = pickAllowedFields(req.body, ALLOWED_PROFILE_FIELDS);
+      if (REQUIRED_PROFILE_FIELDS.some((key) => key in updates && !isFilled(updates[key]))) {
+        return res.status(400).json({ success: false, message: 'First name, last name and agency name cannot be blank' });
       }
-
-      const updates = ALLOWED_PROFILE_FIELDS.reduce((acc, key) => {
-        if (req.body[key] !== undefined) acc[key] = req.body[key];
-        return acc;
-      }, {});
+      if ('wallet_address' in updates) updates.wallet_address = updates.wallet_address || null;
+      if (req.user?.email) updates.email = req.user.email;
+      if (req.user?.phone) updates.phone_number = req.user.phone;
 
       await recruiter.update(updates);
-      res.status(200).json({ success: true, data: recruiter });
+      res.status(200).json({ success: true, data: selfView(recruiter) });
     } catch (error) {
+      const conflict = uniqueConflictMessage(error);
+      if (conflict) {
+        return res.status(409).json({ success: false, message: conflict });
+      }
       console.error('Error updating recruiter:', error);
       res.status(500).json({ success: false, message: 'Error updating recruiter', error: error.message });
     }
@@ -280,5 +306,7 @@ const listFeePayments = async (req, res, { column, as, role }) => {
     res.status(500).json({ success: false, message: 'Error fetching fee payments', error: error.message });
   }
 };
+
+RecruiterController.selfView = selfView;
 
 module.exports = RecruiterController;

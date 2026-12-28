@@ -613,8 +613,8 @@ class ApiService {
     return this.request(`/recruiters${params}`);
   }
 
-  async updateRecruiter(id, data) {
-    return this.request(`/recruiters/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+  async updateMyRecruiterProfile(data = {}) {
+    return this.request('/recruiters/me', { method: 'PUT', body: JSON.stringify(data) });
   }
 
   // No argument: the server scopes to the verified caller.
