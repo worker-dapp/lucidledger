@@ -171,6 +171,7 @@ const verifyToken = async (req, res, next) => {
         const privyUser = await privyClient.getUser(verified.sub);
         req.user.email = privyUser?.email?.address?.toLowerCase() || null;
         req.user.phone = privyUser?.phone?.number || null;
+        req.user.smartWallet = privyUser?.smartWallet?.address || null;
       } catch (lookupError) {
         console.warn('Could not look up user email/phone from Privy:', lookupError.message);
         // Continue without email - some endpoints don't need it

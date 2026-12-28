@@ -403,15 +403,22 @@ class ApiService {
   }
 
   // Mediator API methods
-  // No argument: the server resolves the caller from their verified email.
+  // No argument: the server resolves the caller from their login.
   async checkMediator() {
     return this.request('/mediators/me');
   }
 
-  async updateMediatorWallet(email, walletAddress) {
-    return this.request(`/mediators/wallet/${encodeURIComponent(email)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ wallet_address: walletAddress }),
+  async getMediatorInvitation(token) {
+    return this.request('/mediators/invitation/lookup', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    });
+  }
+
+  async acceptMediatorInvitation({ token, first_name, last_name }) {
+    return this.request('/mediators/invitation/accept', {
+      method: 'POST',
+      body: JSON.stringify({ token, first_name, last_name }),
     });
   }
 
@@ -420,10 +427,25 @@ class ApiService {
     return this.request('/mediators');
   }
 
-  async createMediator(mediatorData) {
+  async inviteMediator(mediatorData) {
     return this.request('/mediators', {
       method: 'POST',
       body: JSON.stringify(mediatorData),
+    });
+  }
+
+  async reinviteMediator(id) {
+    return this.request(`/mediators/${id}/invitation`, { method: 'POST' });
+  }
+
+  async revokeMediatorInvitation(id) {
+    return this.request(`/mediators/${id}/invitation`, { method: 'DELETE' });
+  }
+
+  async confirmMediator(id, walletAddress) {
+    return this.request(`/mediators/${id}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ wallet_address: walletAddress }),
     });
   }
 

@@ -435,7 +435,7 @@ class DeployedContractController {
       }
 
       // Authorize off the verified identity: resolve the caller's own records
-      // (employer/employee by auth_subject, mediator by verified email) and compare by
+      // (all by auth_subject) and compare by
       // id against the contract's parties.
       const isAdmin = isAdminRequest(req);
       const [callerEmployer, callerEmployee, callerMediator] = await Promise.all([
@@ -553,12 +553,11 @@ class DeployedContractController {
   }
 
   // Get disputed contracts assigned to a specific mediator
-  // TODO: Mediator verification needs wallet address support (see notes/privy-admin-mediator-auth.md)
   static async getDisputedContractsByMediator(req, res) {
     try {
       const { mediatorId } = req.params;
 
-      // Authorize off the verified identity: match the mediator by the verified email.
+      // Authorize off the verified identity: match the mediator by auth_subject.
       if (!isAdminRequest(req)) {
         const mediator = await resolveMediator(req);
         if (!mediator || String(mediator.id) !== String(mediatorId)) {
@@ -792,7 +791,7 @@ class DeployedContractController {
       }
 
       // Authorize off the verified identity: resolve the caller's own records
-      // (employer/employee by auth_subject, mediator by verified email) and compare by
+      // (all by auth_subject) and compare by
       // id against the contract's parties.
       const isAdmin = isAdminRequest(req);
       const [callerEmployer, callerEmployee, callerMediator] = await Promise.all([

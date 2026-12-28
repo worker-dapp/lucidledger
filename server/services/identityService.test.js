@@ -146,28 +146,6 @@ test('isAdminRequest ignores a client-supplied wallet header', () => {
   }
 });
 
-// --- Regression: email matching must be equality, not a LIKE pattern ----------------
-//
-// Roles without an auth_subject column (mediator, recruiter) are still resolved by the
-// Privy-verified email. Matching those with Op.iLike makes the *caller's own email* a
-// LIKE pattern, and `_` — a legal and common local-part character — matches any single
-// character, so a verified `j_ne.doe@x.com` resolves as the mediator `jane.doe@x.com`.
-// Confirmed exploitable against the previous form before this was changed.
-
-test('mediator email matching must not treat the caller email as a pattern', () => {
-  const src = require('node:fs').readFileSync(__dirname + '/identityService.js', 'utf8');
-
-  // Strip comments first: the function documents the iLike hazard in prose, and
-  // describing it must not count as doing it.
-  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  const start = code.indexOf('const resolveMediator');
-  assert.ok(start !== -1, 'resolveMediator should exist');
-  const resolver = code.slice(start, start + 400);
-
-  assert.ok(!/iLike/.test(resolver), 'resolveMediator must not match email with iLike');
-  assert.ok(/lower/.test(resolver), 'resolveMediator should compare lower(email) for equality');
-});
-
 // --- An unauthenticated request must not touch the model layer ----------------------
 //
 // resolveEmployee/resolveEmployer check req.authSubject before requiring ../models, so
@@ -175,12 +153,14 @@ test('mediator email matching must not treat the caller email as a pattern', () 
 // opening a connection. Beyond the wasted work, this is what lets the authorization
 // layer's tests exercise the no-role path offline.
 
-const { resolveEmployee, resolveEmployer, resolveRecruiter } = require('./identityService');
+const { resolveEmployee, resolveEmployer, resolveMediator, resolveRecruiter } = require('./identityService');
 
-test('resolveEmployee/resolveEmployer/resolveRecruiter return null for a subjectless request, without loading models', async () => {
+test('every resolver returns null for a subjectless request, without loading models', async () => {
   assert.strictEqual(await resolveRecruiter({}), null);
-  // A verified email alone is not an identity: recruiters used to resolve from it.
+  // A verified email alone is not an identity: recruiters and mediators used to resolve from it.
   assert.strictEqual(await resolveRecruiter({ user: { email: 'recruiter@x.com' } }), null);
+  assert.strictEqual(await resolveMediator({}), null);
+  assert.strictEqual(await resolveMediator({ user: { email: 'mediator@x.com' } }), null);
   assert.strictEqual(await resolveEmployee({}), null);
   assert.strictEqual(await resolveEmployer({}), null);
   assert.strictEqual(await resolveEmployee({ authSubject: null }), null);
@@ -192,20 +172,23 @@ test('resolveEmployee/resolveEmployer/resolveRecruiter return null for a subject
   assert.strictEqual(loaded, false, 'the model layer must not be required to answer "no subject"');
 });
 
-// --- Recruiters resolve by login, not by email (#176) -------------------------------
+// --- Recruiters and mediators resolve by login, not by email (#176) -----------------
 //
-// Recruiters were matched on the Privy-verified email, which tied the role to an inbox
-// and left phone-only logins unable to sign up. They now resolve from auth_subject like
-// employee/employer. Pin that the email path does not come back.
+// Both were matched on the Privy-verified email, which tied the role to an inbox, and at
+// one point through iLike, where `_` in the caller's email acted as a wildcard. They now
+// resolve from auth_subject like employee/employer. Pin that the email path does not
+// come back.
 
-test('resolveRecruiter keys on auth_subject and never on email', () => {
-  const src = require('node:fs').readFileSync(__dirname + '/identityService.js', 'utf8');
-  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  const start = code.indexOf('const resolveRecruiter');
-  assert.ok(start !== -1, 'resolveRecruiter should exist');
-  const resolver = code.slice(start, code.indexOf('};', start));
+for (const name of ['resolveRecruiter', 'resolveMediator']) {
+  test(`${name} keys on auth_subject and never on email`, () => {
+    const src = require('node:fs').readFileSync(__dirname + '/identityService.js', 'utf8');
+    const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const start = code.indexOf(`const ${name}`);
+    assert.ok(start !== -1, `${name} should exist`);
+    const resolver = code.slice(start, code.indexOf('};', start));
 
-  assert.ok(/auth_subject:\s*req\.authSubject/.test(resolver), 'resolveRecruiter should match auth_subject');
-  assert.ok(/status:\s*'active'/.test(resolver), 'only an active recruiter resolves');
-  assert.ok(!/email/.test(resolver), 'resolveRecruiter must not consult email');
-});
+    assert.ok(/auth_subject:\s*req\.authSubject/.test(resolver), `${name} should match auth_subject`);
+    assert.ok(/status:\s*'active'/.test(resolver), 'only an active record resolves');
+    assert.ok(!/email/i.test(resolver), `${name} must not consult email`);
+  });
+}

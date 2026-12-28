@@ -247,7 +247,8 @@ async function runMigrationsOnStartup() {
       '032-add-auth-subject.sql',
       '033-auth-subject-not-null.sql',
       '034-add-recruiter-auth-subject.sql',
-      '035-recruiter-auth-subject-not-null.sql'
+      '035-recruiter-auth-subject-not-null.sql',
+      '036-mediator-invitations.sql'
     ];
 
     for (const file of migrationFiles) {
@@ -307,7 +308,20 @@ async function verifyCriticalInvariants() {
     );
   }
 
-  console.log('✅ Invariant verified: auth_subject is NOT NULL on employee, employer and recruiters');
+  // A mediator has no login until they accept an invitation, so for mediators the rule is
+  // that no ACTIVE row may lack one (migration 036).
+  const [[check]] = await sequelize.query(`
+    SELECT count(*)::int AS n FROM pg_constraint
+    WHERE conname = 'mediators_active_is_bound' AND conrelid = 'mediators'::regclass AND convalidated
+  `);
+  if (check.n !== 1) {
+    throw new Error(
+      'The mediators_active_is_bound constraint is missing: migration 036 did not take effect. ' +
+      'Refusing to start rather than allow an active mediator with no login bound.'
+    );
+  }
+
+  console.log('✅ Invariant verified: auth_subject is NOT NULL on employee, employer and recruiters, and on every active mediator');
 }
 
 // Start server with automatic migrations
