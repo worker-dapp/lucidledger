@@ -8,7 +8,9 @@ require('dotenv').config();
 
 // Import database connection
 const { sequelize } = require('./config/database');
-const { Employee, Employer, Mediator, Recruiter } = require('./models');
+const { Employee, Employer } = require('./models');
+const MediatorController = require('./controllers/mediatorController');
+const RecruiterController = require('./controllers/recruiterController');
 
 // Import routes
 const employeeRoutes = require('./routes/employeeRoutes');
@@ -132,26 +134,28 @@ app.get('/api/health', (req, res) => {
 // Combined profile-status endpoint — replaces 3 sequential login lookups with 1 parallel call
 const { verifyToken } = require('./middleware/authMiddleware');
 app.get('/api/profile-status', verifyToken, async (req, res) => {
-  // Resolve the login identity from the verified auth subject — the same primitive
-  // authorization uses, so login and authorization can never disagree about who the
-  // caller is. Email keys the mediator/recruiter lookups, whose tables have no
-  // auth_subject: those rows are created by an admin before the person has ever logged
-  // in, so there is no subject to bind at creation time (tracked as a follow-up).
-  const email = req.user?.email || null;
+  // Resolve every role through the same resolvers authorization uses, so login routing
+  // and authorization can never disagree about who the caller is. Mediator and recruiter
+  // come back as the caller's own profile fields only; they used to be found here by an
+  // iLike email match, which treated `_` in the caller's email as a wildcard and returned
+  // someone else's whole row (GHSA-9v59).
   try {
-    const { Op } = require('sequelize');
-    const { resolveRecord } = require('./services/identityService');
+    const { resolveRecord, resolveMediator, resolveRecruiter } = require('./services/identityService');
     const [employee, employer, mediator, recruiter] = await Promise.all([
       resolveRecord(Employee, { authSubject: req.authSubject }).catch(() => null),
       resolveRecord(Employer, { authSubject: req.authSubject }).catch(() => null),
-      email
-        ? Mediator.findOne({ where: { email: { [Op.iLike]: email } } }).catch(() => null)
-        : Promise.resolve(null),
-      email
-        ? Recruiter.findOne({ where: { email: { [Op.iLike]: email }, status: 'active' } }).catch(() => null)
-        : Promise.resolve(null),
+      resolveMediator(req).catch(() => null),
+      resolveRecruiter(req).catch(() => null),
     ]);
-    res.json({ success: true, data: { employee: employee ?? null, employer: employer ?? null, mediator: mediator ?? null, recruiter: recruiter ?? null } });
+    res.json({
+      success: true,
+      data: {
+        employee: employee ?? null,
+        employer: employer ?? null,
+        mediator: mediator ? MediatorController.selfView(mediator) : null,
+        recruiter: recruiter ? RecruiterController.selfView(recruiter) : null,
+      },
+    });
   } catch (err) {
     console.error('Error in profile-status:', err);
     res.status(500).json({ success: false, message: 'Error checking profile status' });
@@ -241,7 +245,8 @@ async function runMigrationsOnStartup() {
       '030-create-recruiter-fee-payments.sql',
       '031-link-recruiter-fee-to-deployed-contract.sql',
       '032-add-auth-subject.sql',
-      '033-auth-subject-not-null.sql'
+      '033-auth-subject-not-null.sql',
+      '034-add-recruiter-auth-subject.sql'
     ];
 
     for (const file of migrationFiles) {

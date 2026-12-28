@@ -2,6 +2,7 @@ const { Mediator } = require('../models');
 const { resolveMediator } = require('../services/identityService');
 
 const MEDIATOR_SELF_FIELDS = ['id', 'email', 'first_name', 'last_name', 'wallet_address', 'status'];
+const selfView = (mediator) => MEDIATOR_SELF_FIELDS.reduce((acc, key) => ({ ...acc, [key]: mediator[key] }), {});
 
 /**
  * Checks if the given email is an admin email.
@@ -181,7 +182,7 @@ class MediatorController {
         });
       }
 
-      const mediator = MEDIATOR_SELF_FIELDS.reduce((acc, key) => ({ ...acc, [key]: found[key] }), {});
+      const mediator = selfView(found);
 
       res.status(200).json({
         success: true,
@@ -257,5 +258,7 @@ class MediatorController {
     }
   }
 }
+
+MediatorController.selfView = selfView;
 
 module.exports = MediatorController;

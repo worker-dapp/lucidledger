@@ -25,8 +25,6 @@ const RecruiterLayout = () => {
 
   useEffect(() => {
     const fetchRecruiter = async () => {
-      const email = user?.email?.address;
-      if (!email) { setIsLoading(false); return; }
       try {
         const response = await apiService.checkRecruiter();
         if (response?.success && response.data) setRecruiterData(response.data);
@@ -36,23 +34,38 @@ const RecruiterLayout = () => {
         setIsLoading(false);
       }
     };
-    if (user?.email?.address) fetchRecruiter();
+    if (user?.id) fetchRecruiter();
     else setIsLoading(false);
-  }, [user?.email?.address]);
+  }, [user?.id]);
 
   // Keep the recruiter's on-chain wallet on file in sync with their smart wallet. Signup may have
   // saved no wallet (embedded wallet not ready yet), which leaves the employer's "Pay Fee" flow with
   // nothing to send USDC to. Backfill/update it once the record and wallet are both available; no-op
-  // when already in sync. Authorized because updateRecruiter checks the caller's own email.
+  // when already in sync. The server resolves the profile from the caller's login.
   useEffect(() => {
     if (!recruiterData?.id || !smartWalletAddress) return;
     const stored = recruiterData.wallet_address || "";
     if (stored.toLowerCase() === smartWalletAddress.toLowerCase()) return;
     apiService
-      .updateRecruiter(recruiterData.id, { wallet_address: smartWalletAddress })
+      .updateMyRecruiterProfile({ wallet_address: smartWalletAddress })
       .then((res) => { if (res?.data) setRecruiterData(res.data); })
       .catch((err) => console.error("Error syncing recruiter wallet:", err));
   }, [recruiterData?.id, recruiterData?.wallet_address, smartWalletAddress]);
+
+  // Same for email and phone: they live on the Privy login, and every save copies them
+  // from there, so an empty save is enough to pick up a newly linked or changed one.
+  const privyEmail = user?.email?.address?.toLowerCase() || "";
+  const privyPhone = user?.phone?.number || "";
+  useEffect(() => {
+    if (!recruiterData?.id) return;
+    const emailChanged = privyEmail && privyEmail !== recruiterData.email;
+    const phoneChanged = privyPhone && privyPhone !== recruiterData.phone_number;
+    if (!emailChanged && !phoneChanged) return;
+    apiService
+      .updateMyRecruiterProfile()
+      .then((res) => { if (res?.data) setRecruiterData(res.data); })
+      .catch((err) => console.error("Error syncing recruiter contact details:", err));
+  }, [recruiterData?.id, recruiterData?.email, recruiterData?.phone_number, privyEmail, privyPhone]);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -121,7 +134,7 @@ const RecruiterLayout = () => {
 
         <div className="flex-1 min-w-0">
           <div className="px-4 sm:px-6 lg:px-8 py-8">
-            <RecruiterContext.Provider value={{ recruiterId: recruiterData?.id ?? null, recruiterData, isLoading }}>
+            <RecruiterContext.Provider value={{ recruiterId: recruiterData?.id ?? null, recruiterData, setRecruiterData, isLoading }}>
               <Outlet />
             </RecruiterContext.Provider>
           </div>

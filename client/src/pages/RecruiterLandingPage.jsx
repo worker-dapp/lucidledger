@@ -5,22 +5,34 @@ import { useAuth } from "../hooks/useAuth";
 import apiService from "../services/api";
 import logo from "../assets/Android.png";
 import LogoutButton from "../components/LogoutButton";
+import LinkedContactField from "../components/LinkedContactField";
 
 const RecruiterLandingPage = () => {
-  const { user, isAuthenticated, isLoading, login, smartWalletAddress } = useAuth();
+  const [linkMessage, setLinkMessage] = useState(null);
+  const { user, isAuthenticated, isLoading, login, smartWalletAddress, linkEmail, linkPhone } = useAuth({
+    onSuccess: () => setLinkMessage(null),
+    onError: (error) => {
+      console.error("Link account error:", error);
+      // Privy refuses to link an email or phone that another login already owns —
+      // usually the same person's earlier login.
+      setLinkMessage("That could not be linked. If it already belongs to another login, log out and log in with it instead.");
+    },
+  });
   const navigate = useNavigate();
 
   const [checking, setChecking] = useState(false);
   const [isRecruiter, setIsRecruiter] = useState(false);
   const [checked, setChecked] = useState(false);
-  const [signupForm, setSignupForm] = useState({ first_name: "", last_name: "", agency_name: "", phone_number: "" });
+  const [signupForm, setSignupForm] = useState({ first_name: "", last_name: "", agency_name: "" });
   const [submitting, setSubmitting] = useState(false);
   const [signupError, setSignupError] = useState(null);
 
-  const userEmail = user?.email?.address?.toLowerCase();
+  const privyEmail = user?.email?.address || "";
+  const privyPhone = user?.phone?.number || "";
+  const contactLinked = !!privyEmail && !!privyPhone;
 
   useEffect(() => {
-    if (!isAuthenticated || !userEmail || checked) return;
+    if (!isAuthenticated || checked) return;
 
     const checkStatus = async () => {
       setChecking(true);
@@ -39,11 +51,11 @@ const RecruiterLandingPage = () => {
     };
 
     checkStatus();
-  }, [isAuthenticated, userEmail, checked, navigate]);
+  }, [isAuthenticated, checked, navigate]);
 
   const handleSignup = async (e) => {
     e.preventDefault();
-    if (!userEmail) return;
+    if (!contactLinked) return;
     setSubmitting(true);
     setSignupError(null);
     try {
@@ -117,33 +129,38 @@ const RecruiterLandingPage = () => {
           // Logged in, no recruiter profile — show signup form
           <div className="bg-white rounded-xl border border-gray-200 p-8 shadow-sm">
             <h2 className="text-2xl font-bold text-[#0D3B66] mb-2">Create Your Recruiter Profile</h2>
-            <p className="text-gray-500 text-sm mb-6">Signed in as <span className="font-medium text-gray-700">{userEmail}</span></p>
+            <p className="text-gray-500 text-sm mb-6">
+              Recruiter profiles need a verified email and phone number, so employers and Lucid Ledger can reach you.
+            </p>
 
             <form onSubmit={handleSignup} className="space-y-4">
               <div className="grid sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">First Name</label>
-                  <input name="first_name" value={signupForm.first_name} onChange={handleFormChange}
+                  <input name="first_name" value={signupForm.first_name} onChange={handleFormChange} required
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D3B66]" />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Last Name</label>
-                  <input name="last_name" value={signupForm.last_name} onChange={handleFormChange}
+                  <input name="last_name" value={signupForm.last_name} onChange={handleFormChange} required
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D3B66]" />
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Agency Name <span className="text-gray-400 font-normal">(optional)</span></label>
-                <input name="agency_name" value={signupForm.agency_name} onChange={handleFormChange}
+                <label className="block text-sm font-medium text-gray-700 mb-1">Agency Name</label>
+                <input name="agency_name" value={signupForm.agency_name} onChange={handleFormChange} required
                   placeholder="Your agency or company name"
                   className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D3B66]" />
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Phone Number <span className="text-gray-400 font-normal">(optional)</span></label>
-                <input name="phone_number" value={signupForm.phone_number} onChange={handleFormChange}
-                  placeholder="+1 (555) 000-0000"
-                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D3B66]" />
-              </div>
+              <LinkedContactField label="Email" value={privyEmail} onLink={linkEmail} linkLabel="+ Link Email Address" />
+              <LinkedContactField label="Phone Number" value={privyPhone} onLink={linkPhone} linkLabel="+ Link Phone Number" />
+
+              {linkMessage && (
+                <div className="flex items-center gap-2 text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-3 text-sm">
+                  <AlertCircle className="h-4 w-4 flex-shrink-0" />
+                  {linkMessage}
+                </div>
+              )}
 
               {signupError && (
                 <div className="flex items-center gap-2 text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-3 text-sm">
@@ -152,7 +169,7 @@ const RecruiterLandingPage = () => {
                 </div>
               )}
 
-              <button type="submit" disabled={submitting}
+              <button type="submit" disabled={submitting || !contactLinked}
                 className="w-full bg-[#0D3B66] text-white px-6 py-3 rounded-lg font-bold hover:bg-[#0a2d50] transition-colors disabled:opacity-50">
                 {submitting ? "Creating Profile..." : "Create Profile"}
               </button>

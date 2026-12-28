@@ -163,13 +163,16 @@ const verifyToken = async (req, res, next) => {
     // authorization. Controllers resolve the DB record from this via identityService.
     req.authSubject = verified.sub || null;
 
-    // 6. Look up user's email from Privy (since JWT only has DID)
+    // 6. Look up user's email and phone from Privy (since JWT only has DID). Both are
+    // verified by Privy (one-time code) and server-derived, so they are safe to store
+    // as contact details — never to authorize on, except the admin email check.
     if (privyClient && verified.sub) {
       try {
         const privyUser = await privyClient.getUser(verified.sub);
         req.user.email = privyUser?.email?.address?.toLowerCase() || null;
+        req.user.phone = privyUser?.phone?.number || null;
       } catch (lookupError) {
-        console.warn('Could not look up user email from Privy:', lookupError.message);
+        console.warn('Could not look up user email/phone from Privy:', lookupError.message);
         // Continue without email - some endpoints don't need it
       }
     }

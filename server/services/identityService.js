@@ -50,7 +50,7 @@ const resolveEmployer = (req, options = {}) => {
 // first logs in, so there is no verified subject to bind at creation time. They are
 // therefore matched on the Privy-verified email (req.user.email, set by verifyToken
 // from a server-side lookup keyed by the JWT sub) — still server-derived, never
-// client-supplied. #143 tracks binding these to auth_subject on first login.
+// client-supplied. #176 replaces this with an invitation that binds auth_subject.
 //
 // Case-insensitive EQUALITY, not iLike. Under iLike the caller's own email becomes a
 // LIKE *pattern*, and `_` — a legal, common local-part character — matches any single
@@ -67,27 +67,15 @@ const resolveMediator = async (req) => {
   });
 };
 
-// Resolve the calling Recruiter record from the verified identity.
-//
-// Like mediators, recruiters have no auth_subject column — an employer or admin creates
-// the row before the person first logs in — so they are matched on the Privy-verified
-// email. #143 tracks binding both to auth_subject on first login.
-//
-// Same rule as resolveMediator: case-insensitive EQUALITY via lower(), never iLike. Under
-// iLike the caller's own email becomes a LIKE pattern and `_` matches any character.
-// Note this also fixes an assumption in the previous inline lookup, which compared against
-// a lowercased input but an un-lowercased column, so a recruiter row stored with any
-// capitalisation would silently fail to resolve.
-const resolveRecruiter = async (req) => {
-  const email = req.user?.email;
-  if (!email) return null;
-  const { Recruiter, sequelize } = require('../models');
-  return Recruiter.findOne({
-    where: sequelize.and(
-      sequelize.where(sequelize.fn('lower', sequelize.col('email')), email.toLowerCase()),
-      { status: 'active' }
-    )
-  });
+// Resolve the calling Recruiter record from the verified subject. Only an active
+// recruiter resolves. Recruiters self-sign up, so auth_subject is written at creation
+// like employee/employer; they used to be matched on verified email, which tied the
+// role to an inbox and shut out phone-only logins (#176).
+// Pass { transaction } when called inside an open transaction.
+const resolveRecruiter = (req, options = {}) => {
+  if (!req.authSubject) return Promise.resolve(null);
+  const { Recruiter } = require('../models');
+  return Recruiter.findOne({ where: { auth_subject: req.authSubject, status: 'active' }, ...options });
 };
 
 // Admin check keyed off the verified identity, using the email-based admin model

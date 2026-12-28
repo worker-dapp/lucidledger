@@ -5,6 +5,12 @@ module.exports = (sequelize, DataTypes) => {
       primaryKey: true,
       autoIncrement: true
     },
+    // The verified login (JWT `sub`). Identity; email and phone are contact details.
+    auth_subject: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      unique: true
+    },
     email: {
       type: DataTypes.STRING(255),
       allowNull: false,
