@@ -35,6 +35,7 @@ const {
   resolveRecruiter,
   isAdminRequest
 } = require('../services/identityService');
+const { LOOKUP_FAILED } = require('../utils/verifiedContact');
 
 /**
  * The caller's roles, resolved lazily and at most once each.
@@ -265,6 +266,10 @@ const authorize = (policy, {
 
       const ok = await entry.check({ req, record, parent, roles: callerRoles(req), paramName, as, from });
       if (!ok) {
+        // Without the login's email there is no telling whether this is an admin.
+        if (allowAdmin && req.contactLookupFailed) {
+          return res.status(LOOKUP_FAILED.status).json({ success: false, message: LOOKUP_FAILED.message });
+        }
         return res.status(403).json({ success: false, message: 'Forbidden' });
       }
       next();

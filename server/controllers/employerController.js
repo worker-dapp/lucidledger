@@ -1,20 +1,15 @@
 const { Employer } = require('../models');
 const { resolveEmployer } = require('../services/identityService');
 
-const pickAllowedFields = (payload, allowedFields) => {
-  return Object.keys(payload).reduce((acc, key) => {
-    if (allowedFields.includes(key)) {
-      acc[key] = payload[key];
-    }
-    return acc;
-  }, {});
-};
+const { pickAllowedFields } = require('../utils/fields');
+const { contactProblem, contactUpdates } = require('../utils/verifiedContact');
 
 // Fields an employer may set on their own profile. Deliberately excludes
 // approval_status/approved_at/approved_by/rejection_reason — those are admin-controlled
 // via /api/admin/employers/:id/approve|reject, never settable by a self-update.
+// Email and phone are absent: they are copied from the verified login (#178).
 const ALLOWED_UPDATE_FIELDS = [
-  'first_name', 'last_name', 'phone_number', 'email', 'wallet_address',
+  'first_name', 'last_name', 'wallet_address',
   'street_address', 'street_address2', 'country', 'state', 'zip_code', 'city',
   'country_code', 'company_name', 'company_description', 'industry',
   'company_size', 'website', 'linkedin'
@@ -24,6 +19,9 @@ class EmployerController {
   // Create a new employer
   static async createEmployer(req, res) {
     try {
+      const problem = contactProblem(req);
+      if (problem) return res.status(problem.status).json({ success: false, message: problem.message });
+
       // Bind the new record to the verified identity.
       // Allowlist the body. Spreading req.body directly let a client set ANY column:
       // approval_status, which is deliberately excluded from the update allowlist, was
@@ -33,6 +31,7 @@ class EmployerController {
       // come from the verified token.
       const employer = await Employer.create({
         ...pickAllowedFields(req.body, ALLOWED_UPDATE_FIELDS),
+        ...contactUpdates(req),
         auth_subject: req.authSubject
       });
       res.status(201).json({
@@ -41,6 +40,12 @@ class EmployerController {
         message: 'Employer created successfully'
       });
     } catch (error) {
+      if (error.name === 'SequelizeUniqueConstraintError') {
+        const message = 'wallet_address' in (error.fields || {})
+          ? 'This wallet already belongs to another profile. Contact support so we can connect you to it.'
+          : 'You already have a profile on this login. Refresh the page.';
+        return res.status(409).json({ success: false, message });
+      }
       console.error('Error creating employer:', error);
       res.status(500).json({
         success: false,
@@ -74,7 +79,10 @@ class EmployerController {
       }
 
       // Prepare update data — allowlisted fields only, approval fields are never client-settable
-      let updateData = pickAllowedFields(req.body, ALLOWED_UPDATE_FIELDS);
+      let updateData = {
+        ...pickAllowedFields(req.body, ALLOWED_UPDATE_FIELDS),
+        ...contactUpdates(req)
+      };
 
       // If employer was rejected and is updating their profile, reset to pending for re-review
       if (currentEmployer.approval_status === 'rejected') {

@@ -1,18 +1,13 @@
 const { Employee } = require('../models');
 const { resolveEmployee } = require('../services/identityService');
 
-const pickAllowedFields = (payload, allowedFields) => {
-  return Object.keys(payload).reduce((acc, key) => {
-    if (allowedFields.includes(key)) {
-      acc[key] = payload[key];
-    }
-    return acc;
-  }, {});
-};
+const { pickAllowedFields } = require('../utils/fields');
+const { LOOKUP_FAILED, contactUpdates } = require('../utils/verifiedContact');
 
 // Every field a worker may set on their own profile. Excludes id/created_at/updated_at.
+// Email and phone are absent: they are copied from the verified login (#178).
 const ALLOWED_UPDATE_FIELDS = [
-  'first_name', 'last_name', 'phone_number', 'email', 'wallet_address',
+  'first_name', 'last_name', 'wallet_address',
   'street_address', 'street_address2', 'country', 'state', 'zip_code', 'city',
   'country_code', 'skills', 'work_experience', 'primary_language', 'availability',
   'bio', 'willing_to_travel'
@@ -22,6 +17,11 @@ class EmployeeController {
   // Create a new employee
   static async createEmployee(req, res) {
     try {
+      // Workers may have an email or a phone alone, so a failed lookup is the only refusal.
+      if (req.contactLookupFailed) {
+        return res.status(LOOKUP_FAILED.status).json({ success: false, message: LOOKUP_FAILED.message });
+      }
+
       // Bind the new record to the verified identity.
       // Allowlist the body. Spreading req.body directly let a client set ANY column:
       // id and any future privileged column were settable here via the body spread.
@@ -29,6 +29,8 @@ class EmployeeController {
       // come from the verified token.
       const employee = await Employee.create({
         ...pickAllowedFields(req.body, ALLOWED_UPDATE_FIELDS),
+        email: req.user?.email || '', // NOT NULL column; blank for a phone-only login
+        phone_number: req.user?.phone || null,
         auth_subject: req.authSubject
       });
       res.status(201).json({
@@ -37,6 +39,12 @@ class EmployeeController {
         message: 'Employee created successfully'
       });
     } catch (error) {
+      if (error.name === 'SequelizeUniqueConstraintError') {
+        const message = 'wallet_address' in (error.fields || {})
+          ? 'This wallet already belongs to another profile. Contact support so we can connect you to it.'
+          : 'You already have a profile on this login. Refresh the page.';
+        return res.status(409).json({ success: false, message });
+      }
       console.error('Error creating employee:', error);
       res.status(500).json({
         success: false,
@@ -60,7 +68,10 @@ class EmployeeController {
         });
       }
 
-      const updates = pickAllowedFields(req.body, ALLOWED_UPDATE_FIELDS);
+      const updates = {
+        ...pickAllowedFields(req.body, ALLOWED_UPDATE_FIELDS),
+        ...contactUpdates(req)
+      };
 
       const [updatedRowsCount, updatedEmployee] = await Employee.update(updates, {
         where: { id },

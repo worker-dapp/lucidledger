@@ -4,18 +4,30 @@ import { useNavigate } from 'react-router-dom';
 import { LogOut } from 'lucide-react';
 import apiService from '../services/api';
 import { useAuth } from '../hooks/useAuth';
+import LinkedContactField from '../components/LinkedContactField';
+import ReturningUserCheck from '../components/ReturningUserCheck';
 
 const UserProfile = () => {
   const [linkMessage, setLinkMessage] = useState('');
+  const [linkConflict, setLinkConflict] = useState(false);
   const { user, smartWalletAddress, logout, linkEmail, linkPhone } = useAuth({
     onSuccess: ({ linkMethod }) => {
+      setLinkConflict(false);
       const method = linkMethod === 'email' ? 'Email' : 'Phone number';
       setLinkMessage(`${method} linked successfully!`);
       setTimeout(() => setLinkMessage(''), 3000);
     },
     onError: (error) => {
       console.error('Link account error:', error);
-      setLinkMessage('Failed to link account. It may already be linked to another user.');
+      const code = String(error?.privyErrorCode || error?.code || error);
+      if (code === 'exited_link_flow') return; // closed the window themselves
+      // Privy found the email or phone on another login: almost always the same person's
+      // earlier account. This stays on screen, since carrying on would duplicate it.
+      if (code === 'linked_to_another_user') {
+        setLinkConflict(true);
+        return;
+      }
+      setLinkMessage('Failed to link account. Please try again.');
       setTimeout(() => setLinkMessage(''), 5000);
     },
   });
@@ -138,6 +150,14 @@ const UserProfile = () => {
     if (errors[field]) setErrors(prev => ({ ...prev, [field]: '' }));
   };
 
+  // A login that already has a profile on the other side is a known person, not a duplicate.
+  const [saidNew, setSaidNew] = useState(() => localStorage.getItem('hasOtherRole') === 'true');
+
+  const handleExit = async () => {
+    await logout();
+    navigate('/', { replace: true });
+  };
+
   const isEmployerRole = () => {
     return localStorage.getItem('persistedUserRole') === 'employer' ||
       localStorage.getItem('userRole') === 'employer' ||
@@ -156,6 +176,7 @@ const UserProfile = () => {
 
     // Employer-specific validation
     if (isEmployerRole()) {
+      if (!privyEmail || !privyPhone) newErrors.contact = 'Employers need both a verified email and a verified phone number';
       if (!formData.companyName.trim()) newErrors.companyName = 'Company name is required';
       if (!formData.industry) newErrors.industry = 'Industry is required';
       if (!formData.companySize) newErrors.companySize = 'Company size is required';
@@ -228,7 +249,7 @@ const UserProfile = () => {
       navigate(employer ? '/contract-factory' : '/', { replace: true });
     } catch (error) {
       console.error('Error updating profile:', error);
-      setErrors({ submit: 'Failed to update profile. Please try again.' });
+      setErrors({ submit: error.message || 'Failed to save your profile. Please try again.' });
     } finally {
       setLoading(false);
     }
@@ -242,7 +263,7 @@ const UserProfile = () => {
           <h1 className="text-3xl font-bold text-[#0D3B66]">Complete Your Profile</h1>
           <button
             type="button"
-            onClick={async () => { await logout(); navigate('/', { replace: true }); }}
+            onClick={handleExit}
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-100 hover:text-gray-800 transition-colors"
           >
             <LogOut className="h-4 w-4" />
@@ -256,6 +277,13 @@ const UserProfile = () => {
           </div>
         )}
 
+        {!isEmployerRole() && !saidNew ? (
+          <ReturningUserCheck
+            loginLabel={privyEmail || privyPhone}
+            onNew={() => setSaidNew(true)}
+            onLogout={handleExit}
+          />
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Row 1: First & Last Name */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -299,53 +327,43 @@ const UserProfile = () => {
             {errors.primaryLanguage && <p className="text-red-500 text-sm mt-1">{errors.primaryLanguage}</p>}
           </div>
 
-          {/* Row 2: Email */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-            {privyEmail ? (
-              <div className="flex items-center gap-2 px-3 py-2 bg-gray-50 border border-gray-200 rounded-md">
-                <span className="text-gray-800">{privyEmail}</span>
-                <span className="inline-flex items-center gap-1 text-green-600 text-sm">
-                  <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                  </svg>
-                  Verified
-                </span>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={linkEmail}
-                className="px-4 py-2 border border-[#0d3b66] text-[#0d3b66] rounded-md hover:bg-[#0d3b66] hover:text-white transition-colors text-sm"
-              >
-                + Link Email Address
-              </button>
-            )}
-          </div>
+          {/* Row 2: Email and phone, from the login */}
+          <LinkedContactField
+            label={isEmployerRole() ? 'Email *' : 'Email'}
+            value={privyEmail}
+            onLink={linkEmail}
+            linkLabel="+ Link Email Address"
+          />
+          <LinkedContactField
+            label={isEmployerRole() ? 'Phone Number *' : 'Phone Number'}
+            value={privyPhone}
+            onLink={linkPhone}
+            linkLabel="+ Link Phone Number"
+          />
+          {errors.contact && !(privyEmail && privyPhone) && (
+            <p className="text-red-500 text-sm">{errors.contact}</p>
+          )}
+          {!isEmployerRole() && !(privyEmail && privyPhone) && (
+            <p className="text-sm text-gray-600">
+              Add both if you can. If you lose one, you can still log in with the other.
+            </p>
+          )}
 
-          {/* Row 3: Phone */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Phone Number</label>
-            {privyPhone ? (
-              <div className="flex items-center gap-2 px-3 py-2 bg-gray-50 border border-gray-200 rounded-md">
-                <span className="text-gray-800">{privyPhone}</span>
-                <span className="inline-flex items-center gap-1 text-green-600 text-sm">
-                  <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                  </svg>
-                  Verified
-                </span>
-              </div>
-            ) : (
+          {linkConflict && (
+            <div className="p-4 rounded border border-amber-300 bg-amber-50 text-amber-900 text-sm space-y-3">
+              <p>
+                That already belongs to another Lucid Ledger login. If it is yours, you probably have an
+                account already. Log out and log in with it instead of making a second profile.
+              </p>
               <button
                 type="button"
-                onClick={linkPhone}
-                className="px-4 py-2 border border-[#0d3b66] text-[#0d3b66] rounded-md hover:bg-[#0d3b66] hover:text-white transition-colors text-sm"
+                onClick={handleExit}
+                className="px-4 py-2 bg-[#0D3B66] text-white rounded-md hover:bg-[#0a2f52] transition-colors"
               >
-                + Link Phone Number
+                Log out and try again
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {linkMessage && (
             <div className={`p-3 rounded text-sm ${linkMessage.includes('Failed') ? 'bg-red-50 text-red-700 border border-red-200' : 'bg-green-50 text-green-700 border border-green-200'}`}>
@@ -680,6 +698,7 @@ const UserProfile = () => {
             {loading ? 'Updating...' : 'Save Profile'}
           </button>
         </form>
+        )}
       </div>
     </>
   );
