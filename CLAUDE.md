@@ -98,7 +98,7 @@ This is a job marketplace platform with **two user roles**:
 ### Identity & Authorization (read this before touching any controller)
 
 **`auth_subject` is the only identity.** It stores the verified JWT `sub` (the Privy DID),
-is `NOT NULL` on `employee` and `employer`, and is written at record creation from the
+is `NOT NULL` on `employee`, `employer` and `recruiters`, and is written at record creation from the
 verified token. Authorization resolves the caller's record from it and from nothing else.
 
 ```js
@@ -118,9 +118,8 @@ const caller = await resolveEmployer(req);   // keyed on req.authSubject, set by
 logs per-file errors and continues, so a failed migration alone does not stop the server —
 that assertion is what makes the guarantee real. Do not remove it.
 
-`recruiters` also carry `auth_subject` (migration 034), written at self-signup; `resolveRecruiter`
-keys on it. It is still nullable: NOT NULL and the invariant check follow in the mediator half of
-#176. Recruiter email and phone are copied from the verified Privy login (`req.user.email` /
+`recruiters` carry `auth_subject` too (migrations 034 and 035), written at self-signup;
+`resolveRecruiter` keys on it. Recruiter email and phone are copied from the verified Privy login (`req.user.email` /
 `req.user.phone`), never from the body, and signup requires both.
 
 `mediators` have no `auth_subject` yet and are still resolved by the Privy-verified email,
@@ -149,7 +148,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 033)
+- SQL files in `server/migrations/` (001 through 035)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
