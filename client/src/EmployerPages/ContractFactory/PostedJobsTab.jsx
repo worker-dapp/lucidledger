@@ -193,6 +193,7 @@ const PostedJobsTab = ({ employerId }) => {
       return;
     }
     setPayingJobId(posting.id);
+    let txHash = null;
     try {
       const data = encodeTransferData(getAddress(posting.recruiter.wallet_address), posting.recruiter_fee_amount);
       const result = await sendSponsoredTransaction({
@@ -201,6 +202,7 @@ const PostedJobsTab = ({ employerId }) => {
         data,
       });
 
+      txHash = result.hash;
       await apiService.createRecruiterFeePayment({
         job_posting_id: posting.id,
         recruiter_id: posting.recruiter_id,
@@ -213,7 +215,11 @@ const PostedJobsTab = ({ employerId }) => {
       await fetchFeePayments();
     } catch (error) {
       console.error("Error paying recruiter fee:", error);
-      setPayError(parseAAError(error));
+      setPayError(
+        txHash
+          ? `The fee was sent but could not be recorded: ${error.message} Don't pay again. Transaction: ${txHash}`
+          : parseAAError(error)
+      );
     } finally {
       setPayingJobId(null);
     }

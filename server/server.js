@@ -248,7 +248,8 @@ async function runMigrationsOnStartup() {
       '033-auth-subject-not-null.sql',
       '034-add-recruiter-auth-subject.sql',
       '035-recruiter-auth-subject-not-null.sql',
-      '036-mediator-invitations.sql'
+      '036-mediator-invitations.sql',
+      '037-recruiter-fee-tx-once.sql'
     ];
 
     for (const file of migrationFiles) {

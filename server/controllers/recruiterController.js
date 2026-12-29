@@ -1,9 +1,10 @@
 const { Recruiter, JobPosting, RecruiterFeePayment, Employer, DeployedContract, sequelize } = require('../models');
-const { Op } = require('sequelize');
+const { Op, where, fn, col } = require('sequelize');
 const { verifyUsdcPayment } = require('../services/txVerificationService');
 const { resolveEmployer, resolveRecruiter } = require('../services/identityService');
 const { scopeToCaller } = require('../middleware/authorize');
 const { pickAllowedFields } = require('../utils/fields');
+const { feeProblem } = require('../utils/applicationRules');
 const { contactProblem, contactUpdates } = require('../utils/verifiedContact');
 
 // What a recruiter may edit on their own profile. Email and phone are not here: they
@@ -199,6 +200,18 @@ class RecruiterController {
         return res.status(403).json({ success: false, message: 'You do not have permission to record a fee payment for this employer' });
       }
 
+      const job = await JobPosting.findByPk(job_posting_id, { attributes: ['id', 'employer_id', 'recruiter_id'] });
+      const sameTx = tx_hash
+        ? await RecruiterFeePayment.findAll({
+            where: where(fn('LOWER', col('tx_hash')), String(tx_hash).toLowerCase()),
+            attributes: ['id', 'employer_id', 'payment_status']
+          })
+        : [];
+      const problem = feeProblem({ job, employer, recruiterId: recruiter_id, sameTx });
+      if (problem) {
+        return res.status(problem.status).json({ success: false, message: problem.message });
+      }
+
       // Best-effort link to the specific deployed contract this fee was for. Only auto-link
       // when the job posting has exactly one deployed contract — with multiple positions filled,
       // a single flat fee can't be unambiguously attributed to one contract.
@@ -263,6 +276,10 @@ class RecruiterController {
 
       res.status(201).json({ success: true, data: payment });
     } catch (error) {
+      // Two requests for one payment at the same moment: the index in migration 037 decides.
+      if (error.name === 'SequelizeUniqueConstraintError') {
+        return res.status(409).json({ success: false, message: 'This payment has already been recorded' });
+      }
       console.error('Error creating fee payment:', error);
       res.status(500).json({ success: false, message: 'Error creating fee payment', error: error.message });
     }

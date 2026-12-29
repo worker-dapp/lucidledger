@@ -400,7 +400,6 @@ const EmployeeJobsPageInner = () => {
       // Send signature + status update to backend
       await apiService.updateApplicationStatus(selectedJob.application_id, 'signed', {
         offer_signature: signature,
-        offer_signed_at: new Date().toISOString(),
         signed_message: { domain, types, message },
       });
 

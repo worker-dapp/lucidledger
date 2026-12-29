@@ -195,6 +195,14 @@ const AwaitingDeploymentTab = ({ employerId }) => {
       setDeploymentMessage("Validating applications...");
       const deployments = await validateAndBuildDeployments(selectedApps);
 
+      // Check again just before money moves: another tab may have deployed one of these, and
+      // the server would refuse to record a second contract after it was funded.
+      const current = await apiService.getApplicationsByEmployer("signed");
+      const stillSigned = new Set((current?.data || []).map((app) => String(app.id)));
+      if (selectedApps.some((app) => !stillSigned.has(String(app.id)))) {
+        throw new Error("One or more of these offers has already been deployed or has changed. Nothing was deployed.");
+      }
+
       // Calculate total USDC needed
       const totalUSDC = deployments.reduce((sum, d) => sum + d.paymentAmountUSD, 0);
 
@@ -223,27 +231,35 @@ const AwaitingDeploymentTab = ({ employerId }) => {
 
       // Save all contracts to database
       const deployedResults = [];
+      const notSaved = [];
       for (let i = 0; i < deployments.length; i++) {
         const deployment = deployments[i];
         const contractAddress = result.contractAddresses[i];
 
-        await apiService.createDeployedContract({
-          job_posting_id: deployment.jobId,
-          employee_id: deployment.employee.id,
-          employer_id: deployment.job.employer_id,
-          contract_address: contractAddress,
-          payment_amount: deployment.paymentAmountUSD,
-          payment_currency: "USDC",
-          payment_frequency: deployment.job.pay_frequency || null,
-          status: "active",
-          selected_oracles: deployment.job.selected_oracles || "manual_verification",
-          contract_version: 2,
-          oracle_addresses: deployment.oracleTypes.length > 0
-            ? deployment.oracleTypes.join(",")
-            : null,
-          verification_status: "pending",
-          deployment_tx_hash: result.txHash,
-        });
+        try {
+          await apiService.createDeployedContract({
+            job_posting_id: deployment.jobId,
+            employee_id: deployment.employee.id,
+            employer_id: deployment.job.employer_id,
+            contract_address: contractAddress,
+            payment_amount: deployment.paymentAmountUSD,
+            payment_currency: "USDC",
+            payment_frequency: deployment.job.pay_frequency || null,
+            status: "active",
+            selected_oracles: deployment.job.selected_oracles || "manual_verification",
+            contract_version: 2,
+            oracle_addresses: deployment.oracleTypes.length > 0
+              ? deployment.oracleTypes.join(",")
+              : null,
+            verification_status: "pending",
+            deployment_tx_hash: result.txHash,
+          });
+        } catch (error) {
+          // The contract is already funded on-chain, so keep going and show its address.
+          console.error("Contract deployed but not saved:", contractAddress, error);
+          notSaved.push(`${contractAddress} (${error.message})`);
+          continue;
+        }
 
         deployedResults.push({
           applicationId: deployment.applicationId,
@@ -254,11 +270,13 @@ const AwaitingDeploymentTab = ({ employerId }) => {
         });
       }
 
-      // Update all application statuses
-      const applicationIds = deployments.map((d) => d.applicationId);
-      await apiService.bulkUpdateApplicationStatus(applicationIds, "deployed");
-
       setDeployedContracts(deployedResults);
+      if (notSaved.length > 0) {
+        throw new Error(
+          `${notSaved.length} contract(s) were deployed and funded but could not be saved. ` +
+            `Please keep this message and contact support: ${notSaved.join("; ")}. Transaction: ${result.txHash}`
+        );
+      }
       setDeploymentStep(TxSteps.SUCCESS);
       setDeploymentMessage(
         `Successfully deployed ${deployments.length} contract(s) with a single signature!`
