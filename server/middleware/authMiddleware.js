@@ -313,22 +313,6 @@ const requireApprovedEmployer = async (req, res, next) => {
   }
 };
 
-// Validates and normalizes the x-wallet-address header to EIP-55 checksum form.
-// Returns 400 if the header is present but not a valid Ethereum address.
-// No-op if the header is absent.
-const validateWalletAddress = (req, res, next) => {
-  const raw = req.headers['x-wallet-address'];
-  if (!raw) return next();
-
-  try {
-    const { ethers } = require('ethers');
-    req.headers['x-wallet-address'] = ethers.getAddress(raw);
-    next();
-  } catch {
-    return res.status(400).json({ success: false, message: 'Invalid wallet address format' });
-  }
-};
-
 // Authenticates requests from registered kiosk devices.
 // Reads the raw bearer token from x-kiosk-token, hashes it, and looks up
 // the matching kiosk_devices row. Attaches req.kioskDevice on success.
@@ -358,4 +342,4 @@ const kioskAuth = async (req, res, next) => {
   }
 };
 
-module.exports = { verifyToken, attachContact, optionalAuth, verifyAdmin, requireApprovedEmployer, validateWalletAddress, kioskAuth, rateLimitKey };
+module.exports = { verifyToken, attachContact, optionalAuth, verifyAdmin, requireApprovedEmployer, kioskAuth, rateLimitKey };

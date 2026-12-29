@@ -76,15 +76,6 @@ const AppContent = () => {
     }
   }, [getAccessToken]);
 
-  // Set wallet address for API requests (used for identity verification)
-  useEffect(() => {
-    if (smartWalletAddress) {
-      apiService.setWalletAddress(smartWalletAddress);
-    } else {
-      apiService.setWalletAddress(null);
-    }
-  }, [smartWalletAddress]);
-
   // Keep isAuthenticatedRef in sync so setTimeout callbacks can read live auth state
   useEffect(() => { isAuthenticatedRef.current = isAuthenticated; }, [isAuthenticated]);
 

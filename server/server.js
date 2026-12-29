@@ -30,7 +30,7 @@ const adminRoutes = require('./routes/adminRoutes');
 const qrOracleRoutes = require('./routes/qrOracleRoutes');
 const nfcOracleRoutes = require('./routes/nfcOracleRoutes');
 const recruiterRoutes = require('./routes/recruiterRoutes');
-const { validateWalletAddress, rateLimitKey } = require('./middleware/authMiddleware');
+const { rateLimitKey } = require('./middleware/authMiddleware');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -108,9 +108,6 @@ app.use(cors({
 // Body parsing middleware
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
-
-// Wallet address validation — normalizes x-wallet-address header to EIP-55 checksum form
-app.use(validateWalletAddress);
 
 // Health check endpoint
 app.get('/health', (req, res) => {

@@ -112,7 +112,8 @@ const caller = await resolveEmployer(req);   // keyed on req.authSubject, set by
 
 **Never authorize on anything the client supplies.** In particular:
 - `x-wallet-address` is a client-set header. It once drove authorization in 13 places; any
-  authenticated user could send someone else's address and be treated as them. Removed in #71.
+  authenticated user could send someone else's address and be treated as them. Removed entirely;
+  do not add it back.
 - Do not compare a record's owner against an id taken from `req.body` / `req.query` / `req.params`.
   That pattern reads like a check but consults nothing the caller cannot control.
 - For list endpoints, **derive** the filter from the caller; never accept `?employer_id=`.
@@ -127,10 +128,10 @@ first; `server/utils/applicationRules.js` holds who may make each application st
 what recording a contract or recruiter fee requires. `deployed` and `completed` are set only by
 the server. Add new status changes to that table, never as a check in a handler.
 
-**Email and phone are contact details copied from the login**, on every role, by the server
+**Email, phone and wallet address are copied from the login**, on every role, by the server
 (`utils/verifiedContact.js`), never from the request body. Employers, recruiters and mediators
 need both; workers may have either. If Privy cannot be reached, `verifyToken` sets
-`req.contactLookupFailed`: anything that depends on the email or phone, admin included, must
+`req.contactLookupFailed`: anything that depends on them, admin included, must
 answer 503 and not treat the caller as having none.
 
 `recruiters` carry `auth_subject` too (migrations 034 and 035), written at self-signup;
@@ -223,8 +224,6 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 **API Client Pattern** (`src/services/api.js`):
 - Singleton class export: `import apiService from '../services/api'`
 - Automatically includes Privy access token in Authorization header
-- Sends `x-wallet-address` header as **display metadata only — never identity**. Authorization
-  resolves server-side from the verified JWT subject (see Identity & Authorization below).
 - Base URL from `VITE_API_BASE_URL` env var
 
 ### Backend Architecture (Express + MVC)
@@ -423,7 +422,7 @@ linkPhone();  // Opens Privy OTP modal
 **Making authenticated API calls**:
 ```javascript
 import apiService from '../services/api';
-// Token automatically included in headers; the wallet header is display metadata only
+// Token automatically included in headers
 const response = await apiService.getMyEmployeeProfile();   // or getMyEmployerProfile()
 ```
 

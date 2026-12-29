@@ -38,22 +38,19 @@ const RecruiterLayout = () => {
     else setIsLoading(false);
   }, [user?.id]);
 
-  // Keep the recruiter's on-chain wallet on file in sync with their smart wallet. Signup may have
-  // saved no wallet (embedded wallet not ready yet), which leaves the employer's "Pay Fee" flow with
-  // nothing to send USDC to. Backfill/update it once the record and wallet are both available; no-op
-  // when already in sync. The server resolves the profile from the caller's login.
+  // Older profiles may have no wallet on file, which leaves the employer's "Pay Fee" with nowhere to
+  // send USDC. The server copies the wallet from the login on every save, so an empty save fixes it.
   useEffect(() => {
     if (!recruiterData?.id || !smartWalletAddress) return;
     const stored = recruiterData.wallet_address || "";
     if (stored.toLowerCase() === smartWalletAddress.toLowerCase()) return;
     apiService
-      .updateMyRecruiterProfile({ wallet_address: smartWalletAddress })
+      .updateMyRecruiterProfile()
       .then((res) => { if (res?.data) setRecruiterData(res.data); })
       .catch((err) => console.error("Error syncing recruiter wallet:", err));
   }, [recruiterData?.id, recruiterData?.wallet_address, smartWalletAddress]);
 
-  // Same for email and phone: they live on the Privy login, and every save copies them
-  // from there, so an empty save is enough to pick up a newly linked or changed one.
+  // Same for a newly linked or changed email or phone.
   const privyEmail = user?.email?.address?.toLowerCase() || "";
   const privyPhone = user?.phone?.number || "";
   useEffect(() => {
