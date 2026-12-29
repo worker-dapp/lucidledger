@@ -36,8 +36,13 @@ import { useIdleTimeout } from "./hooks/useIdleTimeout";
 import IdleTimeoutWarning from "./components/IdleTimeoutWarning";
 
 import ProtectedRoute from "./components/ProtectedRoute";
+import WrongRoleNotice from "./components/WrongRoleNotice";
+import { ROLE_HOME, rememberRole, resolveLanding, startSignup } from "./utils/roles";
 import EmployeeLayout from "./components/EmployeeLayout";
 import EmployerLayout from "./components/EmployerLayout";
+
+// Pages anyone can open. A login arriving on one is sent to its own home page.
+const PUBLIC_PAGES = ['/', '/about-us', '/employers', '/job-search'];
 
 // Inner component to handle redirects based on auth state
 const AppContent = () => {
@@ -55,8 +60,8 @@ const AppContent = () => {
   const [hasRedirected, setHasRedirected] = useState(false);
   const [checkingProfile, setCheckingProfile] = useState(false);
   const [initialLoadComplete, setInitialLoadComplete] = useState(false);
-  const [showRoleModal, setShowRoleModal] = useState(false);
-  const [roleModalContext, setRoleModalContext] = useState({ intendedRole: 'employee', otherRoleExists: false });
+  // { type: 'wrongSide', role, wanted } or { type: 'noAccount', wanted }: see resolveLanding
+  const [notice, setNotice] = useState(null);
 
   // Track live auth state so the profile-check timeout can abort on logout
   const isAuthenticatedRef = useRef(isAuthenticated);
@@ -114,23 +119,22 @@ const AppContent = () => {
 
   // Reset hasRedirected when:
   // 1. User navigates TO a public page FROM a non-public page
-  // 2. User switches between employee landing (/) and employer landing (/employers)
-  // This prevents infinite loops while still allowing re-check when returning to public pages or switching roles
+  // 2. User moves between the worker (/) and employer (/employers) landing pages
+  // This prevents infinite loops while still allowing re-check when returning to public pages
   useEffect(() => {
-    const isPublicPage = location.pathname === '/' || location.pathname === '/about-us' || location.pathname === '/employers';
-    const wasPublicPage = prevPathnameRef.current === '/' || prevPathnameRef.current === '/about-us' || prevPathnameRef.current === '/employers';
+    const isPublicPage = PUBLIC_PAGES.includes(location.pathname);
+    const wasPublicPage = PUBLIC_PAGES.includes(prevPathnameRef.current);
 
-    // Detect role-switch: navigating between employee (/) and employer (/employers) landing pages
     const isEmployeeLanding = location.pathname === '/';
     const isEmployerLanding = location.pathname === '/employers';
     const wasEmployeeLanding = prevPathnameRef.current === '/';
     const wasEmployerLanding = prevPathnameRef.current === '/employers';
-    const switchedRoles = (isEmployeeLanding && wasEmployerLanding) || (isEmployerLanding && wasEmployeeLanding);
+    const switchedLanding = (isEmployeeLanding && wasEmployerLanding) || (isEmployerLanding && wasEmployeeLanding);
 
-    // Reset if we navigated TO a public page FROM a non-public page, OR if we switched between role landing pages
-    if (hasRedirected && (isPublicPage && !wasPublicPage || switchedRoles)) {
+    // Reset if we navigated TO a public page FROM a non-public page, OR if we moved between the two landing pages
+    if (hasRedirected && (isPublicPage && !wasPublicPage || switchedLanding)) {
       setHasRedirected(false);
-      setCheckingProfile(false); // Also reset checkingProfile when switching contexts
+      setCheckingProfile(false);
     }
 
     prevPathnameRef.current = location.pathname;
@@ -139,7 +143,7 @@ const AppContent = () => {
   useEffect(() => {
     // Wait for loading to complete and user to be available
     // Redirect authenticated users from landing page or any public page
-    const isPublicPage = location.pathname === '/' || location.pathname === '/about-us' || location.pathname === '/employers';
+    const isPublicPage = PUBLIC_PAGES.includes(location.pathname);
     // isLoading can be undefined initially, so treat undefined as "not loading"
     const loadingComplete = isLoading !== true; // Handle both false AND undefined as "loading complete"
     // Don't run check until initial load is complete to prevent FOUC
@@ -149,30 +153,29 @@ const AppContent = () => {
     // DB identity key. Without it the wallet lookup is skipped entirely, profileExists stays
     // false, and existing users get incorrectly routed to onboarding. smartWalletAddress is
     // already in the dep array so the effect re-fires automatically when it becomes available.
-    const shouldCheck = loadingComplete && initialLoadComplete && isUserAuthenticated && user && isPublicPage && !hasRedirected && !checkingProfile && !showRoleModal && !!smartWalletAddress;
+    const shouldCheck = loadingComplete && initialLoadComplete && isUserAuthenticated && user && isPublicPage && !hasRedirected && !checkingProfile && !notice && !!smartWalletAddress;
 
     if (shouldCheck) {
-      // AIRBNB-STYLE ROLE TRACKING:
-      // 1. Check pendingRole (set by landing page) - current session intent takes priority
-      // 2. Check persistedUserRole (from previous session) - fallback to last active role
-      // 3. Fall back to URL path if neither exists
-      let intendedRole =
-        localStorage.getItem('pendingRole') ||         // Set by landing page (current intent)
-        localStorage.getItem('persistedUserRole');     // Last used role (persists across sessions)
-
-      // If still no role, infer from URL as fallback.
-      // Do NOT write to localStorage here — an inferred role is not an explicit
-      // user choice, so hasPendingRole must stay false to allow the
-      // "found you on the other side" redirect to work correctly.
-      if (!intendedRole) {
-        intendedRole = location.pathname === '/employers' ? 'employer' : 'employee';
-      }
-
       setHasRedirected(true);
       setCheckingProfile(true);
 
       // Check if user already has a profile in backend (works for both email and phone login)
       const checkId = ++profileCheckRef.current;
+      // A worker who clicked Save or Apply before logging in goes back to that job.
+      const resumePendingAction = () => {
+        const pendingAction = localStorage.getItem('pendingAction');
+        if (!pendingAction) return;
+        try {
+          const { type, jobId, timestamp } = JSON.parse(pendingAction);
+          if (Date.now() - timestamp < 10 * 60 * 1000) {
+            navigate(`/job-search?action=${type}&jobId=${jobId}`, { replace: true });
+            return;
+          }
+        } catch (e) {
+          console.error('Error parsing pending action:', e);
+        }
+        localStorage.removeItem('pendingAction');
+      };
       const checkProfileAndRedirect = async () => {
         // Abort if user logged out before the check could run
         if (isAuthenticatedRef.current === false) {
@@ -180,119 +183,27 @@ const AppContent = () => {
           return;
         }
         try {
-          // ADMIN SHORT-CIRCUIT:
-          // Admins don't have employee/employer profiles, so skip the lookup
-          // and send them directly to the admin dashboard.
-          const adminEmails = (import.meta.env.VITE_ADMIN_EMAILS || '')
-            .split(',')
-            .map((e) => e.trim().toLowerCase())
-            .filter(Boolean);
-          const userEmail = user?.email?.address?.toLowerCase();
-          if (userEmail && adminEmails.includes(userEmail)) {
-            navigate('/admin', { replace: true });
-            return;
-          }
-
-          // DUAL-ROLE LOGIC — single API call returns both role statuses in parallel:
-          // 1. Check if profile exists for intended role
-          // 2. If not found, check other role — only redirect there if no explicit pendingRole
-          // 3. If pendingRole is set and no profile for that role, send to onboarding (dual-role creation)
-          // 4. Persist intended role to localStorage and redirect
-
-          let profileExists = false;
-          let hasOtherRole = false;
-          // Only trust pendingRole when the user explicitly clicked login/signup
-          // this session (loginIntent set). For Privy auto-reauth, pendingRole
-          // may be stale and should not block the "found you on the other side" redirect.
-          const hasPendingRole = !!localStorage.getItem('pendingRole') && !!localStorage.getItem('loginIntent');
-
           const statusResponse = await apiService.getProfileStatus();
           if (checkId !== profileCheckRef.current) return;
-          const { employee, employer, mediator, recruiter } = statusResponse?.data ?? {};
+          const landing = resolveLanding({
+            role: statusResponse?.data?.role ?? null,
+            pending: localStorage.getItem('pendingRole'),
+            intent: localStorage.getItem('loginIntent'),
+            path: location.pathname,
+          });
 
-          // MEDIATOR SHORT-CIRCUIT: redirect before role logic runs
-          if (mediator) {
-            navigate('/resolve-disputes', { replace: true });
-            return;
-          }
-
-          // RECRUITER SHORT-CIRCUIT: redirect before role logic runs
-          if (recruiter) {
-            navigate('/recruiter-dashboard', { replace: true });
-            return;
-          }
-
-          const intendedIsEmployer = intendedRole === 'employer';
-          const intendedProfile = intendedIsEmployer ? employer : employee;
-          const otherProfile = intendedIsEmployer ? employee : employer;
-
-          let otherRoleExists = !!otherProfile;
-
-          if (intendedProfile) {
-            profileExists = true;
-          } else if (otherProfile && !hasPendingRole) {
-            // Returning user landed on the wrong side — redirect to where their profile lives
-            intendedRole = intendedIsEmployer ? 'employee' : 'employer';
-            profileExists = true;
-          }
-
-          if (profileExists && otherProfile) {
-            hasOtherRole = true;
-          }
-          if (otherRoleExists && !profileExists) {
-            hasOtherRole = true;
-          }
-
-          // Persist roles to localStorage
-          if (intendedRole) {
-            localStorage.setItem('persistedUserRole', intendedRole);
-          }
-          localStorage.setItem('hasOtherRole', hasOtherRole ? 'true' : 'false');
-
-          if (profileExists) {
-            // User has a profile → redirect to dashboard for their role
+          if (landing.type === 'wrongSide' || landing.type === 'noAccount') {
             localStorage.removeItem('loginIntent');
-            if (intendedRole === 'employer') {
-              navigate('/contract-factory', { replace: true });
-            } else {
-              // Employee - check for pending action first
-              const pendingAction = localStorage.getItem('pendingAction');
-              if (pendingAction) {
-                try {
-                  const { type, jobId, timestamp } = JSON.parse(pendingAction);
-                  if (Date.now() - timestamp < 10 * 60 * 1000) {
-                    navigate(`/job-search?action=${type}&jobId=${jobId}`, { replace: true });
-                    return;
-                  }
-                  localStorage.removeItem('pendingAction');
-                } catch (e) {
-                  console.error('Error parsing pending action:', e);
-                  localStorage.removeItem('pendingAction');
-                }
-              }
-              // Employee stays on landing page (/) - navbar will update to show authenticated state
-              // Mark as redirected to prevent infinite loop (even though we're staying)
-              setHasRedirected(true);
-            }
+            setNotice(landing);
+          } else if (landing.type === 'signup') {
+            startSignup(landing.wanted);
+            navigate('/user-profile', { replace: true });
+          } else if (landing.type === 'go') {
+            if (statusResponse?.data?.role) rememberRole(statusResponse.data.role);
+            navigate(landing.to, { replace: true });
           } else {
-            // No profile exists for the intended role
-            const loginIntent = localStorage.getItem('loginIntent');
-            localStorage.removeItem('loginIntent');
-            // A worker with no profile on either side goes to /user-profile, which first
-            // asks whether they already have an account. The modal would ask it twice.
-            const askedOnProfilePage = intendedRole === 'employee' && !otherRoleExists;
-            if (loginIntent === 'login' && !askedOnProfilePage) {
-              // User tried to log in but has no profile — show a modal instead of
-              // silently routing them to onboarding
-              setRoleModalContext({ intendedRole, otherRoleExists });
-              setShowRoleModal(true);
-            } else {
-              // Sign up flow (or no intent set) → proceed to onboarding
-              // Keep pendingRole for onboarding page to know which profile to create
-              // Mediators/admins who land here by mistake can use the Exit button
-              // to log out and follow the correct link from the landing page
-              navigate('/user-profile', { replace: true });
-            }
+            rememberRole('employee');
+            resumePendingAction();
           }
         } catch (error) {
           if (checkId !== profileCheckRef.current) return;
@@ -300,7 +211,10 @@ const AppContent = () => {
           // A network or server error during the check does NOT mean the user has no profile.
           // Routing to /user-profile here would send established users back to onboarding
           // every time there's a transient API failure. Reset flags so they can retry.
-          setHasRedirected(false);
+          // Wait first: resetting at once would repeat the request in a tight loop.
+          setTimeout(() => {
+            if (checkId === profileCheckRef.current) setHasRedirected(false);
+          }, 5000);
         } finally {
           if (checkId === profileCheckRef.current) setCheckingProfile(false);
         }
@@ -310,7 +224,7 @@ const AppContent = () => {
       // so no artificial delay is needed. Run immediately.
       checkProfileAndRedirect();
     }
-  }, [isLoading, isAuthenticated, user, primaryWallet, smartWalletAddress, location.pathname, navigate, hasRedirected, checkingProfile, initialLoadComplete, showRoleModal]);
+  }, [isLoading, isAuthenticated, user, primaryWallet, smartWalletAddress, location.pathname, navigate, hasRedirected, checkingProfile, initialLoadComplete, notice]);
 
   // Idle timeout — auto-logout after 15 min of inactivity (13 min idle + 2 min warning)
   const handleIdleTimeout = useCallback(async () => {
@@ -323,30 +237,24 @@ const AppContent = () => {
     onTimeout: handleIdleTimeout,
   });
 
-  const handleRoleModalSignUp = (role) => {
-    setShowRoleModal(false);
-    localStorage.setItem('pendingRole', role);
-    localStorage.setItem('userRole', role);
-    setHasRedirected(false);
+  const handleNoticeSignUp = () => {
+    startSignup(notice.wanted);
+    setNotice(null);
     navigate('/user-profile', { replace: true });
   };
 
-  const handleRoleModalGoOtherSide = () => {
-    setShowRoleModal(false);
-    setHasRedirected(false);
-    const otherRole = roleModalContext.intendedRole === 'employer' ? 'employee' : 'employer';
-    localStorage.setItem('pendingRole', otherRole);
-    localStorage.setItem('userRole', otherRole);
-    navigate(otherRole === 'employer' ? '/employers' : '/', { replace: true });
+  const handleNoticeContinue = () => {
+    rememberRole(notice.role);
+    setNotice(null);
+    navigate(ROLE_HOME[notice.role], { replace: true });
   };
 
-  const handleRoleModalCancel = async () => {
-    setShowRoleModal(false);
+  const handleNoticeLogout = async () => {
+    setNotice(null);
     await logout();
-    navigate('/', { replace: true });
   };
 
-  if (!showWarning && !showRoleModal) return null;
+  if (!showWarning && !notice) return null;
 
   return (
     <>
@@ -356,36 +264,36 @@ const AppContent = () => {
           onLogOut={handleIdleTimeout}
         />
       )}
-      {showRoleModal && (
+      {notice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-sm w-full p-8 text-center">
-            <div className="text-4xl mb-3">🔍</div>
-            <h2 className="text-2xl font-bold text-[#0D3B66] mb-2">No account found!</h2>
-            <p className="text-gray-500 mb-6">
-              It looks like you don't have an account yet.
-            </p>
-
-            <button
-              onClick={() => handleRoleModalSignUp(roleModalContext.intendedRole)}
-              className="w-full px-4 py-3 bg-[#EE964B] text-white rounded-lg font-bold text-lg hover:bg-[#d97b33] transition-colors mb-4"
-            >
-              Sign Up
-            </button>
-
-            <button
-              onClick={handleRoleModalGoOtherSide}
-              className="w-full px-4 py-2 text-sm text-[#0D3B66] hover:underline transition-colors"
-            >
-              Log in as {roleModalContext.intendedRole === 'employee' ? 'Employer' : 'Worker'} →
-            </button>
-
-            <button
-              onClick={handleRoleModalCancel}
-              className="w-full px-4 py-2 text-sm text-gray-400 hover:text-gray-600 transition-colors mt-1"
-            >
-              Cancel
-            </button>
-          </div>
+          {notice.type === 'wrongSide' ? (
+            <WrongRoleNotice
+              role={notice.role}
+              wanted={notice.wanted}
+              onContinue={handleNoticeContinue}
+              onLogout={handleNoticeLogout}
+            />
+          ) : (
+            <div className="bg-white rounded-2xl shadow-xl max-w-sm w-full p-8 text-center">
+              <div className="text-4xl mb-3">🔍</div>
+              <h2 className="text-2xl font-bold text-[#0D3B66] mb-2">No account found!</h2>
+              <p className="text-gray-500 mb-6">
+                It looks like you don't have an account yet.
+              </p>
+              <button
+                onClick={handleNoticeSignUp}
+                className="w-full px-4 py-3 bg-[#EE964B] text-white rounded-lg font-bold text-lg hover:bg-[#d97b33] transition-colors mb-4"
+              >
+                Sign Up
+              </button>
+              <button
+                onClick={handleNoticeLogout}
+                className="w-full px-4 py-2 text-sm text-gray-400 hover:text-gray-600 transition-colors mt-1"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
         </div>
       )}
     </>

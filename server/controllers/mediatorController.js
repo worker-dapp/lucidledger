@@ -1,9 +1,10 @@
 const { Op } = require('sequelize');
 const { Mediator } = require('../models');
-const { resolveMediator } = require('../services/identityService');
+const { resolveMediator, resolveRole } = require('../services/identityService');
 const { sendMediatorInvitation } = require('../services/emailService');
 const { pickAllowedFields } = require('../utils/fields');
 const { contactProblem } = require('../utils/verifiedContact');
+const { roleProblem, heldRoleFromError } = require('../utils/oneRole');
 const {
   INVITATION_DAYS, hashToken, createInvitationToken, invitationUrl
 } = require('../utils/invitationToken');
@@ -223,6 +224,8 @@ class MediatorController {
         return fail(res, 400, 'Your wallet is still being set up. Wait a few seconds and try again.');
       }
       if (!first_name || !last_name) return fail(res, 400, 'First and last name are required');
+      const taken = roleProblem(await resolveRole(req), 'mediator');
+      if (taken) return fail(res, taken.status, taken.message);
 
       const [count, rows] = await Mediator.update({
         status: 'pending_confirmation',
@@ -239,6 +242,8 @@ class MediatorController {
 
       res.status(200).json({ success: true, data: selfView(rows[0]) });
     } catch (error) {
+      const taken = roleProblem(heldRoleFromError(error), 'mediator');
+      if (taken) return fail(res, taken.status, taken.message);
       if (error.name === 'SequelizeUniqueConstraintError') {
         return fail(res, 409, 'This login or email already belongs to a mediator. Contact support if that is a mistake.');
       }

@@ -48,25 +48,29 @@ cd server && npm run db:reset
 
 ## Architecture Overview
 
-### Dual-Role System
-This is a job marketplace platform with **two user roles**:
+### One Login, One Role (#193)
+This is a job marketplace platform with **two main user roles**:
 - **Employees (Workers)**: Browse jobs, apply, track applications, sign contracts, receive USDC payments
 - **Employers**: Create jobs, review applications, deploy smart contracts, manage workforce
 
-**Users can have BOTH roles** with the same account (email/phone/wallet):
-- Same Privy account can create both employee AND employer profiles
-- Separate database records in `employee` and `employer` tables with same wallet address
-- Self-dealing prevented by backend validation (cannot apply to own jobs)
+**Each login holds exactly one role**: worker, employer, recruiter, mediator or admin. Someone who
+needs two uses two logins, each with its own email and phone.
+- The database enforces it: triggers on the four role tables keep `login_roles`, one row per login
+  (migration 038). `verifyCriticalInvariants()` refuses to start without them. Never write to
+  `login_roles` directly.
+- Sign-up handlers check `roleProblem(await resolveRole(req), role)` first, for a clear message.
+- A deactivated mediator keeps the role until an admin deletes them or sends a new invitation.
+- Admins come from `ADMIN_EMAILS`. An admin login that also holds a role gets no admin rights.
+- It does not stop one person using two logins; that is #192. `isSelfDealing` stays as a backstop.
 
 **Additional roles**:
 - **Mediators**: Resolve disputed contracts (DB-backed role, invited and confirmed by admin)
 - **Admins**: Approve employers, manage mediators, deploy factory contracts (email-based via `ADMIN_EMAILS` env var)
 
-**Role Navigation**: Role is stored in `localStorage` as `userRole` or `pendingRole` and determines:
-- Which landing page user is on (`/` for employees, `/employers` for employers)
-- Which dashboard to redirect to after auth
-- Which profile to check/create during onboarding
-- User switches roles by visiting different landing pages
+**Role Navigation** (`client/src/utils/roles.js`): the server says which role a login holds (`role`
+from `GET /api/profile-status`), and `resolveLanding` sends it to that role's home page. Someone who
+picks another side sees `WrongRoleNotice`. `localStorage` (`persistedUserRole`, or `pendingRole`
+before sign-up) only decides which pages show; use the helpers, not raw keys.
 
 ### Authentication Flow (Privy)
 
@@ -91,9 +95,9 @@ This is a job marketplace platform with **two user roles**:
    - Admin verification checks user email against `ADMIN_EMAILS` env var
 
 4. **Post-Auth Profile Check** (`AppContent` component in `App.jsx`)
-   - Checks if user exists in database by: email → wallet address → phone number
-   - New users → `/user-profile` for profile creation
-   - Existing users → role-specific dashboard
+   - Reads `role` from `GET /api/profile-status` (keyed on `auth_subject`)
+   - New logins → `/user-profile` for profile creation
+   - Existing logins → their role's home page (workers may stay on the public pages)
 
 ### Identity & Authorization (read this before touching any controller)
 
@@ -165,7 +169,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 037)
+- SQL files in `server/migrations/` (001 through 038)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -252,9 +256,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - Body size limit: 10mb
 - Privy JWT verification via JWKS
 - Admin email verification via Privy server SDK
-- Self-dealing prevention: blocks applying to your own jobs. NOTE: currently compares
-  `wallet_address`, which a user can rewrite via `PUT /api/employees/:id` — tracked as a
-  known gap; comparing `auth_subject` is the durable fix.
+- Self-dealing prevention: blocks applying to your own jobs, comparing `auth_subject`.
 
 ### Blockchain Integration
 
@@ -476,7 +478,7 @@ const result = await sendSponsoredTransaction({
   identity resolution, payment verification). Client lint is blocking in CI. No client tests yet.
 - **Migrations auto-run**: Server runs all migrations on startup (idempotent)
 - **Phone normalization**: Multiple formats tried for user lookup (with/without country code)
-- **Role persistence**: User role stored in localStorage, not in database
+- **Role persistence**: One role per login, held in the database (`login_roles`); localStorage only remembers it for page routing
 - **Oracle selection**: Stored as comma-separated string in `selected_oracles` field
 - **Smart Wallets**: Users have smart contract wallets via Privy, not EOAs
 - **Gas-Free UX**: All gas paid by platform paymaster

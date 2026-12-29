@@ -1,7 +1,8 @@
 const { Employee } = require('../models');
-const { resolveEmployee } = require('../services/identityService');
+const { resolveEmployee, resolveRole } = require('../services/identityService');
 
 const { pickAllowedFields } = require('../utils/fields');
+const { roleProblem, heldRoleFromError } = require('../utils/oneRole');
 const { LOOKUP_FAILED, contactUpdates } = require('../utils/verifiedContact');
 
 // Every field a worker may set on their own profile. Excludes id/created_at/updated_at.
@@ -22,6 +23,9 @@ class EmployeeController {
         return res.status(LOOKUP_FAILED.status).json({ success: false, message: LOOKUP_FAILED.message });
       }
 
+      const taken = roleProblem(await resolveRole(req), 'employee');
+      if (taken) return res.status(taken.status).json({ success: false, message: taken.message });
+
       // Bind the new record to the verified identity.
       // Allowlist the body. Spreading req.body directly let a client set ANY column:
       // id and any future privileged column were settable here via the body spread.
@@ -39,6 +43,8 @@ class EmployeeController {
         message: 'Employee created successfully'
       });
     } catch (error) {
+      const taken = roleProblem(heldRoleFromError(error), 'employee');
+      if (taken) return res.status(taken.status).json({ success: false, message: taken.message });
       if (error.name === 'SequelizeUniqueConstraintError') {
         const message = 'wallet_address' in (error.fields || {})
           ? 'This wallet already belongs to another profile. Contact support so we can connect you to it.'

@@ -1,7 +1,7 @@
 const jwt = require('jsonwebtoken');
 const jwksClient = require('jwks-rsa');
 const { PrivyClient } = require('@privy-io/server-auth');
-const { isAdminRequest } = require('../services/identityService');
+const { isAdminRequest, flagAdminConflict } = require('../services/identityService');
 const { LOOKUP_FAILED } = require('../utils/verifiedContact');
 
 // Privy JWKS endpoint for token verification (Privy uses ES256)
@@ -189,6 +189,7 @@ const verifyToken = async (req, res, next) => {
     // verified by Privy (one-time code) and server-derived, so they are safe to store
     // as contact details — never to authorize on, except the admin email check.
     await attachContact(req, privyClient);
+    await flagAdminConflict(req);
 
     // 7. Proceed to the route
     next();
@@ -267,6 +268,13 @@ const verifyAdmin = (req, res, next) => {
 
   if (req.contactLookupFailed) {
     return res.status(LOOKUP_FAILED.status).json({ success: false, message: LOOKUP_FAILED.message });
+  }
+
+  if (req.adminConflict) {
+    return res.status(403).json({
+      success: false,
+      message: 'This login already has another role, so it cannot be used as an admin. Use a separate login for admin.'
+    });
   }
 
   if (!isAdminRequest(req)) {

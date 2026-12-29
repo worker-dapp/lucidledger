@@ -12,8 +12,7 @@ const getPrimaryWallet = (wallets) => {
 const APP_STORAGE_KEYS = [
   'pendingRole',
   'persistedUserRole',
-  'userRole',
-  'hasOtherRole',
+  'loginIntent',
   'pendingAction',
 ];
 

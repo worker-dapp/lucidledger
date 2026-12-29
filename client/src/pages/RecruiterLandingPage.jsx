@@ -6,10 +6,12 @@ import apiService from "../services/api";
 import logo from "../assets/Android.png";
 import LogoutButton from "../components/LogoutButton";
 import LinkedContactField from "../components/LinkedContactField";
+import WrongRoleNotice from "../components/WrongRoleNotice";
+import { ROLE_HOME, rememberRole } from "../utils/roles";
 
 const RecruiterLandingPage = () => {
   const [linkMessage, setLinkMessage] = useState(null);
-  const { user, isAuthenticated, isLoading, login, smartWalletAddress, linkEmail, linkPhone } = useAuth({
+  const { user, isAuthenticated, isLoading, login, smartWalletAddress, linkEmail, linkPhone, logout } = useAuth({
     onSuccess: () => setLinkMessage(null),
     onError: (error) => {
       console.error("Link account error:", error);
@@ -21,8 +23,9 @@ const RecruiterLandingPage = () => {
   const navigate = useNavigate();
 
   const [checking, setChecking] = useState(false);
-  const [isRecruiter, setIsRecruiter] = useState(false);
   const [checked, setChecked] = useState(false);
+  const [role, setRole] = useState(null); // the role this login already holds, if any
+  const [checkError, setCheckError] = useState(null);
   const [signupForm, setSignupForm] = useState({ first_name: "", last_name: "", agency_name: "" });
   const [submitting, setSubmitting] = useState(false);
   const [signupError, setSignupError] = useState(null);
@@ -37,13 +40,14 @@ const RecruiterLandingPage = () => {
     const checkStatus = async () => {
       setChecking(true);
       try {
-        const response = await apiService.checkRecruiter();
-        if (response?.success && response.isRecruiter) {
-          setIsRecruiter(true);
+        const { data } = await apiService.getProfileStatus();
+        if (data?.recruiter) {
+          rememberRole("recruiter");
           navigate("/recruiter-dashboard", { replace: true });
         }
-      } catch {
-        // 404 = not a recruiter yet, show signup form
+        setRole(data?.role ?? null);
+      } catch (err) {
+        setCheckError(err?.message || "We could not check your login. Please refresh the page.");
       } finally {
         setChecking(false);
         setChecked(true);
@@ -60,6 +64,7 @@ const RecruiterLandingPage = () => {
     setSignupError(null);
     try {
       await apiService.createRecruiter({ wallet_address: smartWalletAddress || '', ...signupForm });
+      rememberRole("recruiter");
       navigate("/recruiter-dashboard", { replace: true });
     } catch (err) {
       setSignupError(err?.message || "Failed to create profile. Please try again.");
@@ -125,7 +130,24 @@ const RecruiterLandingPage = () => {
               Sign Up / Log In
             </button>
           </div>
-        ) : checked && !isRecruiter ? (
+        ) : checkError ? (
+          <p className="text-center text-red-600">{checkError}</p>
+        ) : checked && role === "recruiter" ? (
+          // Reached only when the profile is not active; an active one has already left.
+          <p className="text-center text-gray-600">
+            Your recruiter profile is not active. Contact support if that is a mistake.
+          </p>
+        ) : checked && role ? (
+          <WrongRoleNotice
+            role={role}
+            wanted="recruiter"
+            onContinue={() => {
+              rememberRole(role);
+              navigate(ROLE_HOME[role], { replace: true });
+            }}
+            onLogout={logout}
+          />
+        ) : checked ? (
           // Logged in, no recruiter profile — show signup form
           <div className="bg-white rounded-xl border border-gray-200 p-8 shadow-sm">
             <h2 className="text-2xl font-bold text-[#0D3B66] mb-2">Create Your Recruiter Profile</h2>

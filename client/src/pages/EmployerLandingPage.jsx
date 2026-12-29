@@ -15,7 +15,7 @@ const EmployerLandingPage = () => {
 
   const handleEmployerLogin = () => {
     localStorage.setItem('pendingRole', 'employer');
-    localStorage.setItem('userRole', 'employer');
+    localStorage.setItem('loginIntent', 'signup');
     window.dispatchEvent(new Event('roleSelected'));
     login();
     // Do NOT navigate - let App.jsx redirect logic handle it after auth

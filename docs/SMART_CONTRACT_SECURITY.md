@@ -6,7 +6,7 @@ This document outlines security best practices for LucidLedger smart contracts, 
 
 ### The Risk
 
-In a dual-role marketplace where users can be both employers and employees, there's a theoretical risk of self-dealing:
+Each login holds one role, but one person could use two logins, so there's a theoretical risk of self-dealing:
 - User creates a job as employer
 - Applies to own job as employee
 - Approves own work
@@ -133,7 +133,7 @@ DEMO_MODE=true  # Controls demo-related backend features
 
 ### Self-Dealing Is Always Blocked
 
-Self-dealing prevention is **always enforced** regardless of demo mode. The backend returns HTTP 403 "You cannot sign your own contract" if employee and employer wallet addresses match. This aligns with the on-chain `require(_worker != msg.sender)` check in `ManualWorkContract.sol`.
+Self-dealing prevention is **always enforced** regardless of demo mode. The backend returns HTTP 403 "You cannot sign your own contract" if the employee and employer are the same login. This aligns with the on-chain `require(_worker != msg.sender)` check in `ManualWorkContract.sol`.
 
 To test the full workflow (employer → worker → mediator), use **separate email addresses** for each role.
 

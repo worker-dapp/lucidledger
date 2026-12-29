@@ -14,7 +14,6 @@ const PublicEmployerNavbar = () => {
 
   const handleEmployerLogin = () => {
     localStorage.setItem('pendingRole', 'employer');
-    localStorage.setItem('userRole', 'employer');
     localStorage.setItem('loginIntent', 'login');
     window.dispatchEvent(new Event('roleSelected'));
     login();
@@ -23,7 +22,6 @@ const PublicEmployerNavbar = () => {
 
   const handleEmployerSignUp = () => {
     localStorage.setItem('pendingRole', 'employer');
-    localStorage.setItem('userRole', 'employer');
     localStorage.setItem('loginIntent', 'signup');
     window.dispatchEvent(new Event('roleSelected'));
     login();
