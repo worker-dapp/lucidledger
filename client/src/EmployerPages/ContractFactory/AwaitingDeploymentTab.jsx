@@ -60,6 +60,8 @@ const AwaitingDeploymentTab = ({ employerId }) => {
   const [deploymentError, setDeploymentError] = useState("");
   const [currentDeployingId, setCurrentDeployingId] = useState(null);
   const [deployedContracts, setDeployedContracts] = useState([]);
+  // Set once the contracts are funded: from then on, trying again would pay twice.
+  const [fundsMoved, setFundsMoved] = useState(false);
   const [configValid, setConfigValid] = useState(true);
   const [configMissing, setConfigMissing] = useState([]);
   const [aaConfigValid, setAaConfigValid] = useState(true);
@@ -185,8 +187,9 @@ const AwaitingDeploymentTab = ({ employerId }) => {
     setMessage("");
     setDeploymentError("");
     setDeployedContracts([]);
+    setFundsMoved(false);
     setDeploymentStep(TxSteps.PREPARING_USEROP);
-    setDeploymentMessage("Preparing batch deployment...");
+    setDeploymentMessage("Preparing deployment...");
 
     const selectedApps = applications.filter((app) => selectedIds.has(app.id));
 
@@ -228,6 +231,8 @@ const AwaitingDeploymentTab = ({ employerId }) => {
         deployments,
         onStatusChange: handleStatusChange,
       });
+
+      setFundsMoved(true);
 
       // Save all contracts to database
       const deployedResults = [];
@@ -282,7 +287,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
         `Successfully deployed ${deployments.length} contract(s) with a single signature!`
       );
     } catch (error) {
-      console.error("Batch deployment error:", error);
+      console.error("Deployment error:", error);
       setDeploymentStep(TxSteps.ERROR);
       setDeploymentError(parseAAError(error));
     } finally {
@@ -369,7 +374,9 @@ const AwaitingDeploymentTab = ({ employerId }) => {
             )}
             <div className="flex-1">
               <p className="font-medium text-blue-800">
-                {deploymentMessage || stepMessages[deploymentStep]}
+                {deploymentStep === TxSteps.ERROR
+                  ? fundsMoved ? "Deployed, but something went wrong afterwards" : "Something went wrong"
+                  : deploymentMessage || stepMessages[deploymentStep]}
               </p>
               {deploymentStep === TxSteps.SIGNING_USEROP && (
                 <p className="text-sm text-blue-600 mt-1">
@@ -386,7 +393,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
               onClick={resetDeploymentState}
               className="mt-3 text-sm text-blue-600 hover:text-blue-800"
             >
-              Dismiss and try again
+              {fundsMoved ? "Dismiss" : "Dismiss and try again"}
             </button>
           )}
         </div>
