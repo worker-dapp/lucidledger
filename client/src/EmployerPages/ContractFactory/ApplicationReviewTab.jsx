@@ -432,7 +432,7 @@ const ApplicationReviewTab = ({ employerId }) => {
                   Position: <span className="font-medium">{selectedApplication.job?.title || "Role"}</span>
                 </p>
                 <p className="mb-1">
-                  Compensation: {selectedApplication.job?.currency || "USD"} {selectedApplication.job?.salary || "--"} / {selectedApplication.job?.pay_frequency || "--"}
+                  Compensation: {selectedApplication.job?.currency || "USDC"} {selectedApplication.job?.salary || "--"} / {selectedApplication.job?.pay_frequency || "--"}
                 </p>
                 <p className="text-xs text-gray-500">
                   Offer is issued upon acceptance and will move to Awaiting Deployment once signed.

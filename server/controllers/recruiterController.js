@@ -181,7 +181,7 @@ class RecruiterController {
   // Create a recruiter fee payment record
   static async createFeePayment(req, res) {
     try {
-      const { job_posting_id, recruiter_id, employer_id, fee_amount, fee_currency, tx_hash, payment_reference_id, notes } = req.body;
+      const { job_posting_id, recruiter_id, employer_id, fee_amount, tx_hash, payment_reference_id, notes } = req.body;
 
       if (!job_posting_id || !recruiter_id || !employer_id || !fee_amount) {
         return res.status(400).json({ success: false, message: 'job_posting_id, recruiter_id, employer_id, and fee_amount are required' });
@@ -261,7 +261,6 @@ class RecruiterController {
         employer_id,
         deployed_contract_id,
         fee_amount,
-        fee_currency: fee_currency || 'USD',
         payment_status,
         tx_hash: tx_hash || null,
         payment_reference_id: payment_reference_id || null,

@@ -171,7 +171,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 039)
+- SQL files in `server/migrations/` (001 through 040)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -289,7 +289,8 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `client/src/contracts/workContractInteractions.js` - Contract state reads and writes
 - `client/src/contracts/adminUtils.js` - Admin utilities (factory deployment, USDC operations)
 
-**Payment**: USDC on Base Sepolia (6 decimals)
+**Payment**: USDC on Base Sepolia (6 decimals). The server sets every currency column to USDC;
+forms do not offer a choice.
 
 ### Job Marketplace Flow
 

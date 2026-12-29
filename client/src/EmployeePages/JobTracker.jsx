@@ -866,7 +866,7 @@ const JobTrackerInner = () => {
                         <div className="bg-gray-50 p-4 rounded-lg">
                           <p className="text-xs font-semibold text-gray-500 mb-1">Compensation</p>
                           <p className="text-sm text-gray-700">
-                            {selectedContract.payment_currency || selectedContract.currency || "USD"} {selectedContract.payment_amount || selectedContract.salary}/{selectedContract.pay_frequency}
+                            {selectedContract.payment_currency || selectedContract.currency || "USDC"} {selectedContract.payment_amount || selectedContract.salary}/{selectedContract.pay_frequency}
                           </p>
                         </div>
                         <div className="bg-gray-50 p-4 rounded-lg">

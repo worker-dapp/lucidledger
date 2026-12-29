@@ -4,12 +4,7 @@ import { FileText, Edit2, Trash2, Play, MoreVertical, Calendar, DollarSign } fro
 const ContractCard = ({ contract, onUse, onEdit, onDelete }) => {
   const [showMenu, setShowMenu] = useState(false);
 
-  const formatCurrency = (amount, currency = "USD") => {
-    return new Intl.NumberFormat("en-US", {
-      style: "currency",
-      currency: currency,
-    }).format(amount || 0);
-  };
+  const formatCurrency = (amount) => `USDC ${Number(amount || 0).toFixed(2)}`;
 
   const formatDate = (dateString) => {
     if (!dateString) return "Never used";
@@ -94,7 +89,7 @@ const ContractCard = ({ contract, onUse, onEdit, onDelete }) => {
           <div className="flex items-center gap-2 text-sm">
             <DollarSign className="h-4 w-4 text-gray-400" />
             <span className="text-gray-700">
-              {formatCurrency(contract.base_salary, contract.currency)}
+              {formatCurrency(contract.base_salary)}
               {contract.pay_frequency && ` / ${contract.pay_frequency}`}
             </span>
           </div>

@@ -64,7 +64,7 @@ const JobPosting = sequelize.define('JobPosting', {
   },
   currency: {
     type: DataTypes.STRING(10),
-    defaultValue: 'USD'
+    defaultValue: 'USDC'
   },
   pay_frequency: {
     type: DataTypes.STRING(20),
@@ -127,7 +127,7 @@ const JobPosting = sequelize.define('JobPosting', {
   },
   recruiter_fee_currency: {
     type: DataTypes.STRING(10),
-    defaultValue: 'USD'
+    defaultValue: 'USDC'
   }
 }, {
   tableName: 'job_postings',

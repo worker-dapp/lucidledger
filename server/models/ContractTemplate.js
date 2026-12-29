@@ -38,7 +38,7 @@ module.exports = (sequelize, DataTypes) => {
     },
     currency: {
       type: DataTypes.STRING(10),
-      defaultValue: 'USD'
+      defaultValue: 'USDC'
     },
     pay_frequency: {
       type: DataTypes.STRING(20),

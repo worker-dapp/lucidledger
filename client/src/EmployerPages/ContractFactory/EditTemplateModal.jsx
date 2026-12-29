@@ -11,7 +11,6 @@ const ORACLE_OPTIONS = [
 const JOB_TYPES      = ["Full-time", "Part-time", "Contract", "Temporary"];
 const LOCATION_TYPES = ["On-site", "Remote", "Hybrid"];
 const PAY_FREQUENCIES = ["hourly", "daily", "weekly", "bi-weekly", "monthly"];
-const CURRENCIES     = ["USD", "USDC"];
 
 const EditTemplateModal = ({ template, onClose, onSuccess }) => {
   const [form, setForm] = useState({
@@ -20,7 +19,6 @@ const EditTemplateModal = ({ template, onClose, onSuccess }) => {
     job_type:               template.job_type               || "",
     location_type:          template.location_type          || "",
     base_salary:            template.base_salary            || "",
-    currency:               template.currency               || "USD",
     pay_frequency:          template.pay_frequency          || "",
     additional_compensation: template.additional_compensation || "",
     employee_benefits:      template.employee_benefits      || "",
@@ -152,15 +150,8 @@ const EditTemplateModal = ({ template, onClose, onSuccess }) => {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Currency</label>
-              <select
-                name="currency"
-                value={form.currency}
-                onChange={handleChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#EE964B] focus:border-transparent"
-              >
-                {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
+              <p className="block text-sm font-medium text-gray-700 mb-1">Currency</p>
+              <p className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-50 text-gray-700">USDC</p>
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Frequency</label>

@@ -6,8 +6,9 @@ const { pickAllowedFields } = require('../utils/fields');
 // assigned from the verified caller at creation and never changes. id, usage_count and
 // last_used_at are server-managed — usage_count is incremented by its own endpoint, and
 // letting a client set it would make the "most used template" ordering a client opinion.
+// currency is absent too: contracts pay USDC, so the column keeps its default.
 const ALLOWED_TEMPLATE_FIELDS = [
-  'name', 'description', 'job_type', 'location_type', 'base_salary', 'currency',
+  'name', 'description', 'job_type', 'location_type', 'base_salary',
   'pay_frequency', 'additional_compensation', 'employee_benefits', 'selected_oracles',
   'responsibilities', 'skills'
 ];

@@ -67,7 +67,7 @@ const DeployedContract = sequelize.define('DeployedContract', {
   },
   payment_currency: {
     type: DataTypes.STRING(10),
-    defaultValue: 'USD'
+    defaultValue: 'USDC'
   },
   payment_frequency: {
     type: DataTypes.STRING(50),

@@ -257,7 +257,8 @@ async function runMigrationsOnStartup() {
       '036-mediator-invitations.sql',
       '037-recruiter-fee-tx-once.sql',
       '038-one-role-per-login.sql',
-      '039-signed-offers.sql'
+      '039-signed-offers.sql',
+      '040-usdc-currency.sql'
     ];
 
     for (const file of migrationFiles) {

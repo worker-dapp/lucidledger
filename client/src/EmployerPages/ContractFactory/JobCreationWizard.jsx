@@ -25,7 +25,6 @@ const JobCreationWizard = ({ employerId, onComplete, onCancel }) => {
     notificationEmail: "",
     JobType: "",
     jobPay: "",
-    currency: "",
     payFrequency: "",
     additionalCompensation: "",
     employeeBenefits: "",
@@ -74,7 +73,6 @@ const JobCreationWizard = ({ employerId, onComplete, onCancel }) => {
     return (
       formData.JobType &&
       formData.jobPay &&
-      formData.currency &&
       formData.payFrequency
     );
   };
@@ -209,7 +207,6 @@ const JobCreationWizard = ({ employerId, onComplete, onCancel }) => {
           job_type: formData.JobType,
           location_type: formData.jobLocationType,
           base_salary: formData.jobPay ? parseFloat(formData.jobPay) : null,
-          currency: formData.currency,
           pay_frequency: formData.payFrequency,
           selected_oracles: Array.isArray(formData.selectedOracles)
             ? formData.selectedOracles.join(",")
@@ -239,7 +236,6 @@ const JobCreationWizard = ({ employerId, onComplete, onCancel }) => {
           job_type: formData.JobType,
           location_type: formData.jobLocationType,
           salary: formData.jobPay ? parseFloat(formData.jobPay) : null,
-          currency: formData.currency,
           pay_frequency: formData.payFrequency,
           selected_oracles: Array.isArray(formData.selectedOracles)
             ? formData.selectedOracles.join(",")
@@ -336,7 +332,7 @@ const JobCreationWizard = ({ employerId, onComplete, onCancel }) => {
             </div>
             <div className="text-right">
               <p className="text-2xl font-bold text-[#0D3B66]">
-                {formData.jobPay && formData.currency ? `${formData.currency} ${formData.jobPay}` : "Salary not specified"}
+                {formData.jobPay ? `USDC ${formData.jobPay}` : "Salary not specified"}
               </p>
               <p className="text-lg text-gray-600">
                 {formData.payFrequency ? `per ${formData.payFrequency}` : "Payment frequency not specified"}

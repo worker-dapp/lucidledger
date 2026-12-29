@@ -115,7 +115,7 @@ const RecruiterDashboard = () => {
                       <div className="flex items-center gap-1.5">
                         <DollarSign className="h-4 w-4 text-green-500" />
                         <span className="text-green-700 font-medium">
-                          {parseFloat(job.recruiter_fee_amount).toLocaleString()} {job.recruiter_fee_currency || "USD"} fee
+                          {parseFloat(job.recruiter_fee_amount).toLocaleString()} {job.recruiter_fee_currency || "USDC"} fee
                         </span>
                         {feePayments[job.id]?.payment_status === "paid" ? (
                           <a

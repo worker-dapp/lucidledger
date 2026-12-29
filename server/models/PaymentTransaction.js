@@ -20,7 +20,7 @@ const PaymentTransaction = sequelize.define('PaymentTransaction', {
   },
   currency: {
     type: DataTypes.STRING(10),
-    defaultValue: 'USD'
+    defaultValue: 'USDC'
   },
   payment_type: {
     type: DataTypes.STRING(50),

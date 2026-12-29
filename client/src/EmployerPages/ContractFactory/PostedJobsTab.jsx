@@ -14,7 +14,6 @@ const AssignRecruiterModal = ({ job, onClose, onSuccess }) => {
   const [loadingRecruiters, setLoadingRecruiters] = useState(false);
   const [selected, setSelected] = useState(null);
   const [feeAmount, setFeeAmount] = useState(job.recruiter_fee_amount || "");
-  const [feeCurrency, setFeeCurrency] = useState(job.recruiter_fee_currency || "USD");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
@@ -39,7 +38,7 @@ const AssignRecruiterModal = ({ job, onClose, onSuccess }) => {
     setSaving(true);
     setError(null);
     try {
-      await apiService.assignRecruiter(job.id, selected.id, feeAmount || null, feeCurrency);
+      await apiService.assignRecruiter(job.id, selected.id, feeAmount || null);
       onSuccess();
     } catch (err) {
       setError(err?.message || "Failed to assign recruiter.");
@@ -103,15 +102,8 @@ const AssignRecruiterModal = ({ job, onClose, onSuccess }) => {
             />
           </div>
           <div className="w-24">
-            <label className="block text-xs font-medium text-gray-600 mb-1">Currency</label>
-            <select
-              value={feeCurrency}
-              onChange={(e) => setFeeCurrency(e.target.value)}
-              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D3B66]"
-            >
-              <option>USD</option>
-              <option>USDC</option>
-            </select>
+            <p className="block text-xs font-medium text-gray-600 mb-1">Currency</p>
+            <p className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-gray-50 text-gray-700">USDC</p>
           </div>
         </div>
 
@@ -208,7 +200,6 @@ const PostedJobsTab = ({ employerId }) => {
         recruiter_id: posting.recruiter_id,
         employer_id: employerId,
         fee_amount: posting.recruiter_fee_amount,
-        fee_currency: posting.recruiter_fee_currency || "USD",
         tx_hash: result.hash,
       });
 

@@ -1,3 +1,10 @@
 @import "tailwindcss";
 
 /* Custom styles can go here */
+
+/* Privy's signing window sets its list of terms to never wrap, so long lines ran off the
+   right edge. Wrap them, and keep the line breaks employers typed. */
+#privy-modal-content ul {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
