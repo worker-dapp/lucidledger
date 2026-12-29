@@ -3,6 +3,7 @@ const { Mediator } = require('../models');
 const { resolveMediator } = require('../services/identityService');
 const { sendMediatorInvitation } = require('../services/emailService');
 const { pickAllowedFields } = require('../utils/fields');
+const { contactProblem } = require('../utils/verifiedContact');
 const {
   INVITATION_DAYS, hashToken, createInvitationToken, invitationUrl
 } = require('../utils/invitationToken');
@@ -216,9 +217,8 @@ class MediatorController {
       const last_name = cleanName(req.body.last_name);
 
       if (!req.authSubject) return fail(res, 403, 'Unable to verify user identity');
-      if (!email || !phone) {
-        return fail(res, 400, 'Link a verified email and phone number to your login before accepting');
-      }
+      const problem = contactProblem(req);
+      if (problem) return fail(res, problem.status, problem.message);
       if (!smartWallet) {
         return fail(res, 400, 'Your wallet is still being set up. Wait a few seconds and try again.');
       }

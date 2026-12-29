@@ -1,6 +1,8 @@
 const jwt = require('jsonwebtoken');
 const jwksClient = require('jwks-rsa');
 const { PrivyClient } = require('@privy-io/server-auth');
+const { isAdminRequest } = require('../services/identityService');
+const { LOOKUP_FAILED } = require('../utils/verifiedContact');
 
 // Privy JWKS endpoint for token verification (Privy uses ES256)
 const PRIVY_APP_ID = process.env.PRIVY_APP_ID;
@@ -111,6 +113,26 @@ const rateLimitKey = async (req) => {
   }
 };
 
+// Puts the login's verified email, phone and wallet on req.user. Retried once. If Privy
+// stays unreachable the request continues, since most endpoints need none of these, but
+// it is flagged: an admin or someone signing up must be told "try again", not be treated
+// as having no email or phone (#145).
+const attachContact = async (req, privy) => {
+  if (!privy || !req.authSubject) return;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const privyUser = await privy.getUser(req.authSubject);
+      req.user.email = privyUser?.email?.address?.toLowerCase() || null;
+      req.user.phone = privyUser?.phone?.number || null;
+      req.user.smartWallet = privyUser?.smartWallet?.address || null;
+      return;
+    } catch (error) {
+      console.error(`Privy user lookup failed (attempt ${attempt} of 2):`, error.message);
+    }
+  }
+  req.contactLookupFailed = true;
+};
+
 const verifyToken = async (req, res, next) => {
   // 1. Get token from header
   const authHeader = req.headers['authorization'];
@@ -166,17 +188,7 @@ const verifyToken = async (req, res, next) => {
     // 6. Look up user's email and phone from Privy (since JWT only has DID). Both are
     // verified by Privy (one-time code) and server-derived, so they are safe to store
     // as contact details — never to authorize on, except the admin email check.
-    if (privyClient && verified.sub) {
-      try {
-        const privyUser = await privyClient.getUser(verified.sub);
-        req.user.email = privyUser?.email?.address?.toLowerCase() || null;
-        req.user.phone = privyUser?.phone?.number || null;
-        req.user.smartWallet = privyUser?.smartWallet?.address || null;
-      } catch (lookupError) {
-        console.warn('Could not look up user email/phone from Privy:', lookupError.message);
-        // Continue without email - some endpoints don't need it
-      }
-    }
+    await attachContact(req, privyClient);
 
     // 7. Proceed to the route
     next();
@@ -193,7 +205,8 @@ const verifyToken = async (req, res, next) => {
       message = 'Token signing key not found.';
     }
 
-    res.status(403).json({
+    // 401, not 403: the credential is bad, so logging in again is what fixes it (#145).
+    res.status(401).json({
       success: false,
       message,
       error: process.env.NODE_ENV === 'development' ? error.message : undefined
@@ -246,64 +259,23 @@ const privyClient = (PRIVY_APP_ID && PRIVY_APP_SECRET)
 
 // Admin verification middleware - checks if user's email is in ADMIN_EMAILS env var
 // Must be used AFTER verifyToken middleware
-const verifyAdmin = async (req, res, next) => {
-  const adminEmails = process.env.ADMIN_EMAILS;
-
-  if (!adminEmails) {
+const verifyAdmin = (req, res, next) => {
+  if (!process.env.ADMIN_EMAILS) {
     console.error('ADMIN_EMAILS environment variable is not set');
-    return res.status(500).json({
-      success: false,
-      message: 'Admin access not configured'
-    });
+    return res.status(500).json({ success: false, message: 'Admin access not configured' });
   }
 
-  if (!privyClient) {
-    console.error('PRIVY_APP_SECRET not configured - cannot look up user email');
-    return res.status(500).json({
-      success: false,
-      message: 'Admin verification misconfigured'
-    });
+  if (req.contactLookupFailed) {
+    return res.status(LOOKUP_FAILED.status).json({ success: false, message: LOOKUP_FAILED.message });
   }
 
-  const adminList = adminEmails.split(',').map(email => email.trim().toLowerCase());
-  const privyDid = req.user?.sub;
-
-  if (!privyDid) {
-    return res.status(403).json({
-      success: false,
-      message: 'Unable to determine user identity from token'
-    });
+  if (!isAdminRequest(req)) {
+    return res.status(403).json({ success: false, message: 'Admin access required' });
   }
 
-  try {
-    const privyUser = await privyClient.getUser(privyDid);
-    const userEmail = privyUser?.email?.address?.toLowerCase();
-
-    if (!userEmail) {
-      return res.status(403).json({
-        success: false,
-        message: 'No email associated with this account'
-      });
-    }
-
-    if (!adminList.includes(userEmail)) {
-      console.warn(`Admin access denied for email: ${userEmail}`);
-      return res.status(403).json({
-        success: false,
-        message: 'Admin access required'
-      });
-    }
-
-    req.isAdmin = true;
-    req.adminEmail = userEmail;
-    next();
-  } catch (error) {
-    console.error('Failed to look up user from Privy:', error.message);
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to verify admin status'
-    });
-  }
+  req.isAdmin = true;
+  req.adminEmail = req.user.email;
+  next();
 };
 
 const requireApprovedEmployer = async (req, res, next) => {
@@ -378,4 +350,4 @@ const kioskAuth = async (req, res, next) => {
   }
 };
 
-module.exports = { verifyToken, optionalAuth, verifyAdmin, requireApprovedEmployer, validateWalletAddress, kioskAuth, rateLimitKey };
+module.exports = { verifyToken, attachContact, optionalAuth, verifyAdmin, requireApprovedEmployer, validateWalletAddress, kioskAuth, rateLimitKey };

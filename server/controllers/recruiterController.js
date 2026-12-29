@@ -4,6 +4,7 @@ const { verifyUsdcPayment } = require('../services/txVerificationService');
 const { resolveEmployer, resolveRecruiter } = require('../services/identityService');
 const { scopeToCaller } = require('../middleware/authorize');
 const { pickAllowedFields } = require('../utils/fields');
+const { contactProblem, contactUpdates } = require('../utils/verifiedContact');
 
 // What a recruiter may edit on their own profile. Email and phone are not here: they
 // are copied from the verified login on every save, never taken from the body.
@@ -45,9 +46,8 @@ class RecruiterController {
       const email = req.user?.email;
       const phone = req.user?.phone;
 
-      if (!email || !phone) {
-        return res.status(400).json({ success: false, message: 'Link a verified email and phone number to your login before signing up as a recruiter' });
-      }
+      const problem = contactProblem(req);
+      if (problem) return res.status(problem.status).json({ success: false, message: problem.message });
 
       const profile = pickAllowedFields(req.body, ALLOWED_PROFILE_FIELDS);
       if (!REQUIRED_PROFILE_FIELDS.every((key) => isFilled(profile[key]))) {
@@ -145,8 +145,7 @@ class RecruiterController {
         return res.status(400).json({ success: false, message: 'First name, last name and agency name cannot be blank' });
       }
       if ('wallet_address' in updates) updates.wallet_address = updates.wallet_address || null;
-      if (req.user?.email) updates.email = req.user.email;
-      if (req.user?.phone) updates.phone_number = req.user.phone;
+      Object.assign(updates, contactUpdates(req));
 
       await recruiter.update(updates);
       res.status(200).json({ success: true, data: selfView(recruiter) });

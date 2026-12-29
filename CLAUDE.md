@@ -118,6 +118,12 @@ const caller = await resolveEmployer(req);   // keyed on req.authSubject, set by
 logs per-file errors and continues, so a failed migration alone does not stop the server —
 that assertion is what makes the guarantee real. Do not remove it.
 
+**Email and phone are contact details copied from the login**, on every role, by the server
+(`utils/verifiedContact.js`), never from the request body. Employers, recruiters and mediators
+need both; workers may have either. If Privy cannot be reached, `verifyToken` sets
+`req.contactLookupFailed`: anything that depends on the email or phone, admin included, must
+answer 503 and not treat the caller as having none.
+
 `recruiters` carry `auth_subject` too (migrations 034 and 035), written at self-signup;
 `resolveRecruiter` keys on it. Recruiter email and phone are copied from the verified Privy login (`req.user.email` /
 `req.user.phone`), never from the body, and signup requires both.

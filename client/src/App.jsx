@@ -61,6 +61,10 @@ const AppContent = () => {
   // Track live auth state so the profile-check timeout can abort on logout
   const isAuthenticatedRef = useRef(isAuthenticated);
 
+  // Number of the latest profile check. Privy can update the user while a check is still
+  // running, which starts another; only the latest may act on its result.
+  const profileCheckRef = useRef(0);
+
   useEffect(() => {
     if (getAccessToken) {
       setAuthTokenProvider(() => getAccessToken());
@@ -145,7 +149,7 @@ const AppContent = () => {
     // DB identity key. Without it the wallet lookup is skipped entirely, profileExists stays
     // false, and existing users get incorrectly routed to onboarding. smartWalletAddress is
     // already in the dep array so the effect re-fires automatically when it becomes available.
-    const shouldCheck = loadingComplete && initialLoadComplete && isUserAuthenticated && user && isPublicPage && !hasRedirected && !checkingProfile && !!smartWalletAddress;
+    const shouldCheck = loadingComplete && initialLoadComplete && isUserAuthenticated && user && isPublicPage && !hasRedirected && !checkingProfile && !showRoleModal && !!smartWalletAddress;
 
     if (shouldCheck) {
       // AIRBNB-STYLE ROLE TRACKING:
@@ -168,6 +172,7 @@ const AppContent = () => {
       setCheckingProfile(true);
 
       // Check if user already has a profile in backend (works for both email and phone login)
+      const checkId = ++profileCheckRef.current;
       const checkProfileAndRedirect = async () => {
         // Abort if user logged out before the check could run
         if (isAuthenticatedRef.current === false) {
@@ -202,6 +207,7 @@ const AppContent = () => {
           const hasPendingRole = !!localStorage.getItem('pendingRole') && !!localStorage.getItem('loginIntent');
 
           const statusResponse = await apiService.getProfileStatus();
+          if (checkId !== profileCheckRef.current) return;
           const { employee, employer, mediator, recruiter } = statusResponse?.data ?? {};
 
           // MEDIATOR SHORT-CIRCUIT: redirect before role logic runs
@@ -272,7 +278,10 @@ const AppContent = () => {
             // No profile exists for the intended role
             const loginIntent = localStorage.getItem('loginIntent');
             localStorage.removeItem('loginIntent');
-            if (loginIntent === 'login') {
+            // A worker with no profile on either side goes to /user-profile, which first
+            // asks whether they already have an account. The modal would ask it twice.
+            const askedOnProfilePage = intendedRole === 'employee' && !otherRoleExists;
+            if (loginIntent === 'login' && !askedOnProfilePage) {
               // User tried to log in but has no profile — show a modal instead of
               // silently routing them to onboarding
               setRoleModalContext({ intendedRole, otherRoleExists });
@@ -286,13 +295,14 @@ const AppContent = () => {
             }
           }
         } catch (error) {
+          if (checkId !== profileCheckRef.current) return;
           console.error('Error during profile check:', error);
           // A network or server error during the check does NOT mean the user has no profile.
           // Routing to /user-profile here would send established users back to onboarding
           // every time there's a transient API failure. Reset flags so they can retry.
           setHasRedirected(false);
         } finally {
-          setCheckingProfile(false);
+          if (checkId === profileCheckRef.current) setCheckingProfile(false);
         }
       };
 
@@ -300,7 +310,7 @@ const AppContent = () => {
       // so no artificial delay is needed. Run immediately.
       checkProfileAndRedirect();
     }
-  }, [isLoading, isAuthenticated, user, primaryWallet, smartWalletAddress, location.pathname, navigate, hasRedirected, checkingProfile, initialLoadComplete]);
+  }, [isLoading, isAuthenticated, user, primaryWallet, smartWalletAddress, location.pathname, navigate, hasRedirected, checkingProfile, initialLoadComplete, showRoleModal]);
 
   // Idle timeout — auto-logout after 15 min of inactivity (13 min idle + 2 min warning)
   const handleIdleTimeout = useCallback(async () => {
