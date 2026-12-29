@@ -213,7 +213,7 @@ const EmployeeJobsPageInner = () => {
         timestamp: Date.now()
       }));
       localStorage.setItem('pendingRole', 'employee');
-      localStorage.setItem('userRole', 'employee');
+      localStorage.setItem('loginIntent', 'signup');
       window.dispatchEvent(new Event('roleSelected'));
       login();
       return;
@@ -278,7 +278,7 @@ const EmployeeJobsPageInner = () => {
         timestamp: Date.now()
       }));
       localStorage.setItem('pendingRole', 'employee');
-      localStorage.setItem('userRole', 'employee');
+      localStorage.setItem('loginIntent', 'signup');
       window.dispatchEvent(new Event('roleSelected'));
       login();
       return;

@@ -1,26 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-
-const getRoleHome = (role) => {
-    if (role === 'employer') {
-        return '/contract-factory';
-    }
-    if (role === 'employee') {
-        return '/job-search';
-    }
-    return '/';
-};
-
-const getStoredRole = (user) => {
-    return (
-        localStorage.getItem('persistedUserRole') ||
-        localStorage.getItem('userRole') ||
-        localStorage.getItem('pendingRole') ||
-        user?.metadata?.role ||
-        ''
-    );
-};
+import { ROLE_HOME, getStoredRole } from '../utils/roles';
 
 const ProtectedRoute = ({ children, requiredRole }) => {
     const { user, isLoading, isAuthenticated } = useAuth();
@@ -54,14 +35,14 @@ const ProtectedRoute = ({ children, requiredRole }) => {
     }
 
     if (requiredRole) {
-        const currentRole = getStoredRole(user);
+        const currentRole = getStoredRole();
 
         if (!currentRole) {
             return <Navigate to="/" replace />;
         }
 
         if (currentRole !== requiredRole) {
-            return <Navigate to={getRoleHome(currentRole)} replace />;
+            return <Navigate to={ROLE_HOME[currentRole] || '/'} replace />;
         }
     }
 

@@ -217,7 +217,7 @@ test('contractParty: an unassigned contract does not match a mediator with no id
 });
 
 test('contractParty: a dual-role caller matching either side passes', async () => {
-  // Users may hold both an employee and an employer profile on the same account.
+  // One login holds one role (#193), so this should not arise; the policy stays safe if it does.
   const roles = makeRoles({ employer: { id: 99 }, employee: { id: 9 } });
   assert.strictEqual(await check('contractParty', { record: CONTRACT, roles }), true);
 });

@@ -3,6 +3,7 @@ import Navbar from "../components/Navbar";
 import { useNavigate } from 'react-router-dom';
 import { LogOut } from 'lucide-react';
 import apiService from '../services/api';
+import { getStoredRole, rememberRole } from '../utils/roles';
 import { useAuth } from '../hooks/useAuth';
 import LinkedContactField from '../components/LinkedContactField';
 import ReturningUserCheck from '../components/ReturningUserCheck';
@@ -150,19 +151,14 @@ const UserProfile = () => {
     if (errors[field]) setErrors(prev => ({ ...prev, [field]: '' }));
   };
 
-  // A login that already has a profile on the other side is a known person, not a duplicate.
-  const [saidNew, setSaidNew] = useState(() => localStorage.getItem('hasOtherRole') === 'true');
+  const [saidNew, setSaidNew] = useState(false);
 
   const handleExit = async () => {
     await logout();
     navigate('/', { replace: true });
   };
 
-  const isEmployerRole = () => {
-    return localStorage.getItem('persistedUserRole') === 'employer' ||
-      localStorage.getItem('userRole') === 'employer' ||
-      localStorage.getItem('pendingRole') === 'employer';
-  };
+  const isEmployerRole = () => getStoredRole() === 'employer';
 
   const validateForm = () => {
     const newErrors = {};
@@ -193,10 +189,6 @@ const UserProfile = () => {
     setLoading(true);
     try {
       const employer = isEmployerRole();
-
-      // DUAL ROLES ALLOWED: Users can have both employee and employer profiles
-      // Same email/phone/wallet can exist in both tables
-      // Backend validation will prevent applying to your own jobs
 
       // Read email/phone from Privy user object (source of truth for verified credentials)
       const currentEmail = user?.email?.address || '';
@@ -244,6 +236,7 @@ const UserProfile = () => {
         await apiService.createEmployee(payload);
       }
 
+      rememberRole(employer ? 'employer' : 'employee');
       setSubmitted(true);
       // Employees go to landing page, employers go to dashboard
       navigate(employer ? '/contract-factory' : '/', { replace: true });

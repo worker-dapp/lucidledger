@@ -1,9 +1,10 @@
 const { Recruiter, JobPosting, RecruiterFeePayment, Employer, DeployedContract, sequelize } = require('../models');
 const { Op, where, fn, col } = require('sequelize');
 const { verifyUsdcPayment } = require('../services/txVerificationService');
-const { resolveEmployer, resolveRecruiter } = require('../services/identityService');
+const { resolveEmployer, resolveRecruiter, resolveRole } = require('../services/identityService');
 const { scopeToCaller } = require('../middleware/authorize');
 const { pickAllowedFields } = require('../utils/fields');
+const { roleProblem, heldRoleFromError } = require('../utils/oneRole');
 const { feeProblem } = require('../utils/applicationRules');
 const { contactProblem, contactUpdates } = require('../utils/verifiedContact');
 
@@ -55,10 +56,8 @@ class RecruiterController {
         return res.status(400).json({ success: false, message: 'First name, last name and agency name are required' });
       }
 
-      const existing = await Recruiter.findOne({ where: { auth_subject: req.authSubject } });
-      if (existing) {
-        return res.status(409).json({ success: false, message: 'You already have a recruiter profile' });
-      }
+      const taken = roleProblem(await resolveRole(req), 'recruiter');
+      if (taken) return res.status(taken.status).json({ success: false, message: taken.message });
 
       const recruiter = await Recruiter.create({
         ...profile,
@@ -74,7 +73,7 @@ class RecruiterController {
 
       res.status(201).json({ success: true, data: selfView(recruiter) });
     } catch (error) {
-      const conflict = uniqueConflictMessage(error);
+      const conflict = roleProblem(heldRoleFromError(error), 'recruiter')?.message || uniqueConflictMessage(error);
       if (conflict) {
         return res.status(409).json({ success: false, message: conflict });
       }

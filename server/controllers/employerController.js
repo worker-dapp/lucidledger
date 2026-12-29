@@ -1,7 +1,8 @@
 const { Employer } = require('../models');
-const { resolveEmployer } = require('../services/identityService');
+const { resolveEmployer, resolveRole } = require('../services/identityService');
 
 const { pickAllowedFields } = require('../utils/fields');
+const { roleProblem, heldRoleFromError } = require('../utils/oneRole');
 const { contactProblem, contactUpdates } = require('../utils/verifiedContact');
 
 // Fields an employer may set on their own profile. Deliberately excludes
@@ -22,6 +23,9 @@ class EmployerController {
       const problem = contactProblem(req);
       if (problem) return res.status(problem.status).json({ success: false, message: problem.message });
 
+      const taken = roleProblem(await resolveRole(req), 'employer');
+      if (taken) return res.status(taken.status).json({ success: false, message: taken.message });
+
       // Bind the new record to the verified identity.
       // Allowlist the body. Spreading req.body directly let a client set ANY column:
       // approval_status, which is deliberately excluded from the update allowlist, was
@@ -40,6 +44,8 @@ class EmployerController {
         message: 'Employer created successfully'
       });
     } catch (error) {
+      const taken = roleProblem(heldRoleFromError(error), 'employer');
+      if (taken) return res.status(taken.status).json({ success: false, message: taken.message });
       if (error.name === 'SequelizeUniqueConstraintError') {
         const message = 'wallet_address' in (error.fields || {})
           ? 'This wallet already belongs to another profile. Contact support so we can connect you to it.'

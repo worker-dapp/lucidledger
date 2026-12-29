@@ -133,6 +133,7 @@ app.get('/api/health', (req, res) => {
 
 // Combined profile-status endpoint — replaces 3 sequential login lookups with 1 parallel call
 const { verifyToken } = require('./middleware/authMiddleware');
+const { LOOKUP_FAILED } = require('./utils/verifiedContact');
 app.get('/api/profile-status', verifyToken, async (req, res) => {
   // Resolve every role through the same resolvers authorization uses, so login routing
   // and authorization can never disagree about who the caller is. Mediator and recruiter
@@ -140,16 +141,24 @@ app.get('/api/profile-status', verifyToken, async (req, res) => {
   // iLike email match, which treated `_` in the caller's email as a wildcard and returned
   // someone else's whole row (GHSA-9v59).
   try {
-    const { resolveRecord, resolveMediator, resolveRecruiter } = require('./services/identityService');
-    const [employee, employer, mediator, recruiter] = await Promise.all([
-      resolveRecord(Employee, { authSubject: req.authSubject }).catch(() => null),
-      resolveRecord(Employer, { authSubject: req.authSubject }).catch(() => null),
-      resolveMediator(req).catch(() => null),
-      resolveRecruiter(req).catch(() => null),
+    const { resolveRecord, resolveMediator, resolveRecruiter, resolveRole } = require('./services/identityService');
+    const [role, employee, employer, mediator, recruiter] = await Promise.all([
+      resolveRole(req),
+      resolveRecord(Employee, { authSubject: req.authSubject }),
+      resolveRecord(Employer, { authSubject: req.authSubject }),
+      resolveMediator(req),
+      resolveRecruiter(req),
     ]);
+    // Without the email we cannot tell a new login from an admin's, so do not guess.
+    if (!role && req.contactLookupFailed) {
+      return res.status(LOOKUP_FAILED.status).json({ success: false, message: LOOKUP_FAILED.message });
+    }
     res.json({
       success: true,
       data: {
+        // The one role this login holds, or null. Set even when a mediator or recruiter has
+        // been deactivated, in which case their profile below is null.
+        role,
         employee: employee ?? null,
         employer: employer ?? null,
         mediator: mediator ? MediatorController.selfView(mediator) : null,
@@ -249,7 +258,8 @@ async function runMigrationsOnStartup() {
       '034-add-recruiter-auth-subject.sql',
       '035-recruiter-auth-subject-not-null.sql',
       '036-mediator-invitations.sql',
-      '037-recruiter-fee-tx-once.sql'
+      '037-recruiter-fee-tx-once.sql',
+      '038-one-role-per-login.sql'
     ];
 
     for (const file of migrationFiles) {
@@ -319,6 +329,20 @@ async function verifyCriticalInvariants() {
     throw new Error(
       'The mediators_active_is_bound constraint is missing: migration 036 did not take effect. ' +
       'Refusing to start rather than allow an active mediator with no login bound.'
+    );
+  }
+
+  // One login, one role (migration 038). It installs all three triggers on each of the four
+  // role tables or, if any login already holds two roles, none of them.
+  const [[triggers]] = await sequelize.query(`
+    SELECT count(*)::int AS n FROM pg_trigger
+    WHERE tgname IN ('login_role_claim', 'login_role_release', 'login_role_truncate') AND tgenabled = 'O'
+      AND tgrelid IN ('employee'::regclass, 'employer'::regclass, 'recruiters'::regclass, 'mediators'::regclass)
+  `);
+  if (triggers.n !== 12) {
+    throw new Error(
+      'One role per login is not enforced: migration 038 did not take effect, most likely because a ' +
+      'login already holds two roles (see its error above). Refusing to start.'
     );
   }
 

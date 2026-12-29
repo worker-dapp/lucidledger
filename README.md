@@ -30,7 +30,7 @@ When oracles confirm work completion, **payment releases automatically** to the 
 
 - **Gas-free transactions**: Account abstraction with smart wallets means users never need ETH; all gas is sponsored by the platform
 - **USDC payments on Base**: Stablecoin escrow on a low-cost L2, avoiding cryptocurrency volatility
-- **Dual-role system**: The same account can operate as both employer and worker, with self-dealing prevention enforced on-chain and in the backend
+- **One login, one role**: Each login is a worker, employer, recruiter, mediator or admin. Self-dealing prevention is also enforced on-chain and in the backend
 - **Multiple oracle types**: GPS, image, weight, time clock, and manual verification methods adaptable to diverse work environments
 - **Structured dispute resolution**: Independent mediator assignment with conflict-of-interest checks and on-chain enforcement
 - **Admin dashboard**: Employer approval workflows, mediator management, and factory contract deployment
