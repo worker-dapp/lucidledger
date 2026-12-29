@@ -11,7 +11,7 @@ import ReturningUserCheck from '../components/ReturningUserCheck';
 const UserProfile = () => {
   const [linkMessage, setLinkMessage] = useState('');
   const [linkConflict, setLinkConflict] = useState(false);
-  const { user, smartWalletAddress, logout, linkEmail, linkPhone } = useAuth({
+  const { user, logout, linkEmail, linkPhone } = useAuth({
     onSuccess: ({ linkMethod }) => {
       setLinkConflict(false);
       const method = linkMethod === 'email' ? 'Email' : 'Phone number';
@@ -33,7 +33,6 @@ const UserProfile = () => {
     },
   });
   const navigate = useNavigate();
-  const walletAddress = smartWalletAddress || '';
 
   const privyEmail = user?.email?.address || '';
   const privyPhone = user?.phone?.number || '';
@@ -206,7 +205,6 @@ const UserProfile = () => {
         zip_code: formData.postalCode,
         state: formData.stateRegion,
         city: formData.city,
-        wallet_address: walletAddress,
       };
 
       // Add employee-specific optional fields

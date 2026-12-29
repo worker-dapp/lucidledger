@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { allowedFrom, contractProblem, feeProblem } = require('./applicationRules');
+const { allowedFrom, contractProblem, feeProblem, mediatorProblem } = require('./applicationRules');
 
 const ROLES = ['employer', 'recruiter', 'worker', 'mediator', 'admin', undefined];
 const STATUSES = [null, 'pending', 'applied', 'accepted', 'rejected', 'signed', 'declined', 'deployed', 'completed'];
@@ -63,4 +63,17 @@ test('a payment is recorded once, and another employer\'s unconfirmed claim cann
   assert.strictEqual(check({ employer_id: 1, payment_status: 'pending' }).status, 409);
   assert.strictEqual(check({ employer_id: 2, payment_status: 'paid' }).status, 409);
   assert.strictEqual(check({ employer_id: 2, payment_status: 'pending' }), null);
+});
+
+test('a mediator who is a party, by login or by wallet, is refused', () => {
+  const mediator = { auth_subject: 'did:m', wallet_address: '0xAbC' };
+  const worker = { auth_subject: 'did:w', wallet_address: '0x1' };
+  const boss = { auth_subject: 'did:e', wallet_address: '0x2' };
+  assert.strictEqual(mediatorProblem({ mediator, employee: worker, employer: boss }), null);
+  for (const same of [{ auth_subject: 'did:m' }, { wallet_address: '0xaBc' }]) {
+    assert.match(mediatorProblem({ mediator, employee: { ...worker, ...same }, employer: boss }).message, /employee/);
+    assert.match(mediatorProblem({ mediator, employee: worker, employer: { ...boss, ...same } }).message, /employer/);
+  }
+  // Missing values never count as a match.
+  assert.strictEqual(mediatorProblem({ mediator: { wallet_address: '0x9' }, employee: {}, employer: null }), null);
 });

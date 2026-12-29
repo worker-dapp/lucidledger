@@ -3,7 +3,7 @@ const { Op } = require('sequelize');
 const { logAction } = require('./auditLogController');
 const { resolveEmployee, resolveEmployer, resolveMediator, isAdminRequest } = require('../services/identityService');
 const { toPublicPosting } = require('../utils/publicPosting');
-const { contractProblem } = require('../utils/applicationRules');
+const { contractProblem, mediatorProblem } = require('../utils/applicationRules');
 
 // What the people on a contract see of each other. The profile rows also carry street
 // address, phone, the login subject and, for employers, the admin's approval record —
@@ -739,23 +739,16 @@ class DeployedContractController {
         });
       }
 
-      // Conflict check: mediator cannot be a party to the contract
-      const mediatorWalletLower = mediator.wallet_address.toLowerCase();
-      const employeeWalletLower = deployedContract.employee?.wallet_address?.toLowerCase();
-      const employerWalletLower = deployedContract.employer?.wallet_address?.toLowerCase();
-
-      if (employeeWalletLower === mediatorWalletLower) {
-        return res.status(400).json({
-          success: false,
-          message: 'Mediator cannot be the employee of this contract'
-        });
-      }
-
-      if (employerWalletLower === mediatorWalletLower) {
-        return res.status(400).json({
-          success: false,
-          message: 'Mediator cannot be the employer of this contract'
-        });
+      // Conflict check: mediator cannot be a party to the contract. Looked up apart from
+      // deployedContract, which goes back in the response and must not carry auth_subject.
+      const partyFields = { attributes: ['auth_subject', 'wallet_address'] };
+      const [employeeParty, employerParty] = await Promise.all([
+        Employee.findByPk(deployedContract.employee_id, partyFields),
+        Employer.findByPk(deployedContract.employer_id, partyFields)
+      ]);
+      const conflict = mediatorProblem({ mediator, employee: employeeParty, employer: employerParty });
+      if (conflict) {
+        return res.status(conflict.status).json({ success: false, message: conflict.message });
       }
 
       await deployedContract.update({ mediator_id });

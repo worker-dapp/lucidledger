@@ -3,12 +3,12 @@ const { resolveEmployee, resolveRole } = require('../services/identityService');
 
 const { pickAllowedFields } = require('../utils/fields');
 const { roleProblem, heldRoleFromError } = require('../utils/oneRole');
-const { LOOKUP_FAILED, contactUpdates } = require('../utils/verifiedContact');
+const { walletProblem, contactUpdates } = require('../utils/verifiedContact');
 
 // Every field a worker may set on their own profile. Excludes id/created_at/updated_at.
-// Email and phone are absent: they are copied from the verified login (#178).
+// Email, phone and wallet are absent: they are copied from the verified login.
 const ALLOWED_UPDATE_FIELDS = [
-  'first_name', 'last_name', 'wallet_address',
+  'first_name', 'last_name',
   'street_address', 'street_address2', 'country', 'state', 'zip_code', 'city',
   'country_code', 'skills', 'work_experience', 'primary_language', 'availability',
   'bio', 'willing_to_travel'
@@ -18,10 +18,9 @@ class EmployeeController {
   // Create a new employee
   static async createEmployee(req, res) {
     try {
-      // Workers may have an email or a phone alone, so a failed lookup is the only refusal.
-      if (req.contactLookupFailed) {
-        return res.status(LOOKUP_FAILED.status).json({ success: false, message: LOOKUP_FAILED.message });
-      }
+      // Workers may have an email or a phone alone, so neither is required here.
+      const problem = walletProblem(req);
+      if (problem) return res.status(problem.status).json({ success: false, message: problem.message });
 
       const taken = roleProblem(await resolveRole(req), 'employee');
       if (taken) return res.status(taken.status).json({ success: false, message: taken.message });
@@ -35,6 +34,7 @@ class EmployeeController {
         ...pickAllowedFields(req.body, ALLOWED_UPDATE_FIELDS),
         email: req.user?.email || '', // NOT NULL column; blank for a phone-only login
         phone_number: req.user?.phone || null,
+        wallet_address: req.user.smartWallet,
         auth_subject: req.authSubject
       });
       res.status(201).json({

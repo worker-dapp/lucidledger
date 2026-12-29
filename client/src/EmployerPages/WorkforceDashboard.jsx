@@ -81,14 +81,6 @@ const WorkforceDashboard = () => {
   };
 
 
-  // Set wallet address for API requests when it changes
-  useEffect(() => {
-    if (smartWalletAddress) {
-      apiService.setWalletAddress(smartWalletAddress);
-    }
-  }, [smartWalletAddress]);
-
-
   const fetchContracts = async () => {
     if (!employerId) {
       return;

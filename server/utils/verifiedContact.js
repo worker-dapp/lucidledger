@@ -1,5 +1,5 @@
-// Contact details come from the caller's login, where Privy verified them by one-time
-// code, and never from the request body. verifyToken puts them on req.user, or sets
+// Contact details and the wallet come from the caller's login, where Privy verified them,
+// and never from the request body. verifyToken puts them on req.user, or sets
 // req.contactLookupFailed when Privy could not be reached.
 
 const LOOKUP_FAILED = {
@@ -18,11 +18,22 @@ const contactProblem = (req) => {
   return null;
 };
 
-// The contact columns to write on update. A detail the login does not have is left alone,
+// Why no profile can be created for the caller yet, or null. Pay and fees go to the stored
+// wallet, so a profile never starts without it, and no other address is used in its place.
+const walletProblem = (req) => {
+  if (req.contactLookupFailed) return LOOKUP_FAILED;
+  if (!req.user?.smartWallet) {
+    return { status: 400, message: 'Your wallet is still being set up. Wait a few seconds and try again.' };
+  }
+  return null;
+};
+
+// The contact and wallet columns to write on update. A detail the login does not have is left alone,
 // so a failed lookup or an unlinked method never blanks a stored one.
 const contactUpdates = (req) => ({
   ...(req.user?.email ? { email: req.user.email } : {}),
-  ...(req.user?.phone ? { phone_number: req.user.phone } : {})
+  ...(req.user?.phone ? { phone_number: req.user.phone } : {}),
+  ...(req.user?.smartWallet ? { wallet_address: req.user.smartWallet } : {})
 });
 
-module.exports = { LOOKUP_FAILED, contactProblem, contactUpdates };
+module.exports = { LOOKUP_FAILED, contactProblem, walletProblem, contactUpdates };

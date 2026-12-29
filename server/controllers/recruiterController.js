@@ -6,11 +6,11 @@ const { scopeToCaller } = require('../middleware/authorize');
 const { pickAllowedFields } = require('../utils/fields');
 const { roleProblem, heldRoleFromError } = require('../utils/oneRole');
 const { feeProblem } = require('../utils/applicationRules');
-const { contactProblem, contactUpdates } = require('../utils/verifiedContact');
+const { contactProblem, walletProblem, contactUpdates } = require('../utils/verifiedContact');
 
-// What a recruiter may edit on their own profile. Email and phone are not here: they
-// are copied from the verified login on every save, never taken from the body.
-const ALLOWED_PROFILE_FIELDS = ['first_name', 'last_name', 'agency_name', 'wallet_address'];
+// What a recruiter may edit on their own profile. Email, phone and wallet are not
+// here: they are copied from the verified login on every save, never taken from the body.
+const ALLOWED_PROFILE_FIELDS = ['first_name', 'last_name', 'agency_name'];
 const REQUIRED_PROFILE_FIELDS = ['first_name', 'last_name', 'agency_name'];
 
 // What the caller sees of their own recruiter record, and what an employer sees in the
@@ -48,7 +48,7 @@ class RecruiterController {
       const email = req.user?.email;
       const phone = req.user?.phone;
 
-      const problem = contactProblem(req);
+      const problem = contactProblem(req) || walletProblem(req);
       if (problem) return res.status(problem.status).json({ success: false, message: problem.message });
 
       const profile = pickAllowedFields(req.body, ALLOWED_PROFILE_FIELDS);
@@ -64,10 +64,7 @@ class RecruiterController {
         auth_subject: req.authSubject,
         email,
         phone_number: phone,
-        // Normalize empty to null: the column is UNIQUE, so multiple '' would collide,
-        // whereas multiple NULLs are allowed. A missing wallet at signup is backfilled
-        // later by the recruiter-side login sync.
-        wallet_address: profile.wallet_address || null,
+        wallet_address: req.user.smartWallet,
         status: 'active'
       });
 
@@ -144,7 +141,6 @@ class RecruiterController {
       if (REQUIRED_PROFILE_FIELDS.some((key) => key in updates && !isFilled(updates[key]))) {
         return res.status(400).json({ success: false, message: 'First name, last name and agency name cannot be blank' });
       }
-      if ('wallet_address' in updates) updates.wallet_address = updates.wallet_address || null;
       Object.assign(updates, contactUpdates(req));
 
       await recruiter.update(updates);

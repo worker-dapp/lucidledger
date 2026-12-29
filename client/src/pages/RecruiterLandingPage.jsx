@@ -11,7 +11,7 @@ import { ROLE_HOME, rememberRole } from "../utils/roles";
 
 const RecruiterLandingPage = () => {
   const [linkMessage, setLinkMessage] = useState(null);
-  const { user, isAuthenticated, isLoading, login, smartWalletAddress, linkEmail, linkPhone, logout } = useAuth({
+  const { user, isAuthenticated, isLoading, login, linkEmail, linkPhone, logout } = useAuth({
     onSuccess: () => setLinkMessage(null),
     onError: (error) => {
       console.error("Link account error:", error);
@@ -63,7 +63,7 @@ const RecruiterLandingPage = () => {
     setSubmitting(true);
     setSignupError(null);
     try {
-      await apiService.createRecruiter({ wallet_address: smartWalletAddress || '', ...signupForm });
+      await apiService.createRecruiter(signupForm);
       rememberRole("recruiter");
       navigate("/recruiter-dashboard", { replace: true });
     } catch (err) {

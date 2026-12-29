@@ -3,14 +3,14 @@ const { resolveEmployer, resolveRole } = require('../services/identityService');
 
 const { pickAllowedFields } = require('../utils/fields');
 const { roleProblem, heldRoleFromError } = require('../utils/oneRole');
-const { contactProblem, contactUpdates } = require('../utils/verifiedContact');
+const { contactProblem, walletProblem, contactUpdates } = require('../utils/verifiedContact');
 
 // Fields an employer may set on their own profile. Deliberately excludes
 // approval_status/approved_at/approved_by/rejection_reason — those are admin-controlled
 // via /api/admin/employers/:id/approve|reject, never settable by a self-update.
-// Email and phone are absent: they are copied from the verified login (#178).
+// Email, phone and wallet are absent: they are copied from the verified login.
 const ALLOWED_UPDATE_FIELDS = [
-  'first_name', 'last_name', 'wallet_address',
+  'first_name', 'last_name',
   'street_address', 'street_address2', 'country', 'state', 'zip_code', 'city',
   'country_code', 'company_name', 'company_description', 'industry',
   'company_size', 'website', 'linkedin'
@@ -20,7 +20,7 @@ class EmployerController {
   // Create a new employer
   static async createEmployer(req, res) {
     try {
-      const problem = contactProblem(req);
+      const problem = contactProblem(req) || walletProblem(req);
       if (problem) return res.status(problem.status).json({ success: false, message: problem.message });
 
       const taken = roleProblem(await resolveRole(req), 'employer');

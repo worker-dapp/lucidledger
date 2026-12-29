@@ -25,7 +25,7 @@ const EmployeeProfile = () => {
       setTimeout(() => setLinkMessage(''), 5000);
     },
   };
-  const { user, primaryWallet, smartWalletAddress, linkEmail, linkPhone, updateEmail, updatePhone } = useAuth(accountCallbacks, accountCallbacks);
+  const { user, primaryWallet, linkEmail, linkPhone, updateEmail, updatePhone } = useAuth(accountCallbacks, accountCallbacks);
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -193,22 +193,12 @@ const EmployeeProfile = () => {
     setMessage('');
     
     try {
-    const walletAddress = smartWalletAddress || primaryWallet?.address;
-    if (!walletAddress) {
-      throw new Error('Wallet address not available');
-    }
-
-      const payload = {
-        ...data,
-        wallet_address: walletAddress
-      };
-
       if (userDetails) {
         // Update existing record
-        await apiService.updateEmployee(userDetails.id, payload);
+        await apiService.updateEmployee(userDetails.id, data);
       } else {
         // Create new record
-        await apiService.createEmployee(payload);
+        await apiService.createEmployee(data);
       }
 
       setMessage(note);

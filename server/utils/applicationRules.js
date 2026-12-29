@@ -53,4 +53,17 @@ const feeProblem = ({ job, employer, recruiterId, sameTx = [] }) => {
   return null;
 };
 
-module.exports = { allowedFrom, contractProblem, feeProblem };
+// Why this mediator may not decide this contract, or null. Compares logins as well as
+// wallets: either one matching means the mediator would be judging their own contract.
+const mediatorProblem = ({ mediator, employee, employer }) => {
+  const sameText = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  const isParty = (party) => !!party && (
+    (!!mediator.auth_subject && mediator.auth_subject === party.auth_subject) ||
+    sameText(mediator.wallet_address, party.wallet_address)
+  );
+  if (isParty(employee)) return { status: 400, message: 'Mediator cannot be the employee of this contract' };
+  if (isParty(employer)) return { status: 400, message: 'Mediator cannot be the employer of this contract' };
+  return null;
+};
+
+module.exports = { allowedFrom, contractProblem, feeProblem, mediatorProblem };
