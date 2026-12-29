@@ -21,6 +21,7 @@ Before deploying to production, verify:
 - [ ] Smart contracts are deployed and tested
 - [ ] Payment processing is functional
 - [ ] User authentication (Privy) is configured for production
+- [ ] Privy test accounts are turned off (they log in with a fixed code)
 - [ ] All critical bugs are resolved
 - [ ] Legal terms and privacy policy are in place
 - [ ] Support email (`admin@lucidledger.co`) is monitored
