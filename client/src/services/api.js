@@ -348,6 +348,11 @@ class ApiService {
     return this.request('/job-applications/applied');
   }
 
+  // The message to sign for an offer, built by the server from the current terms.
+  async getOffer(applicationId) {
+    return this.request(`/job-applications/${applicationId}/offer`);
+  }
+
   async updateApplicationStatus(applicationId, status, extraData = {}) {
     return this.request(`/job-applications/${applicationId}/status`, {
       method: 'PATCH',
@@ -629,10 +634,10 @@ class ApiService {
     return this.request('/recruiters/assigned-jobs');
   }
 
-  async assignRecruiter(jobPostingId, recruiterId, feeAmount, feeCurrency = 'USD') {
+  async assignRecruiter(jobPostingId, recruiterId, feeAmount) {
     return this.request(`/job-postings/${jobPostingId}/recruiter`, {
       method: 'PATCH',
-      body: JSON.stringify({ recruiter_id: recruiterId, recruiter_fee_amount: feeAmount, recruiter_fee_currency: feeCurrency }),
+      body: JSON.stringify({ recruiter_id: recruiterId, recruiter_fee_amount: feeAmount }),
     });
   }
 

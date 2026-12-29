@@ -195,6 +195,7 @@ class DeployedContractController {
         if (application.contract_snapshot) {
           createPayload.contract_snapshot = application.contract_snapshot;
         }
+        createPayload.signed_offer_id = application.signed_offer_id;
         const created = await DeployedContract.create(createPayload, { transaction });
         await application.update({ application_status: 'deployed' }, { transaction });
         return created;

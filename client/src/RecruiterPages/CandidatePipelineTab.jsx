@@ -440,11 +440,11 @@ const CandidatePipelineTab = () => {
                   Position: <span className="font-medium">{selectedApplication.job?.title || "Role"}</span>
                 </p>
                 <p className="mb-1">
-                  Compensation: {selectedApplication.job?.currency || "USD"} {selectedApplication.job?.salary || "--"} / {selectedApplication.job?.pay_frequency || "--"}
+                  Compensation: {selectedApplication.job?.currency || "USDC"} {selectedApplication.job?.salary || "--"} / {selectedApplication.job?.pay_frequency || "--"}
                 </p>
                 {selectedApplication.job?.recruiter_fee_amount && (
                   <p className="mb-1 text-green-700">
-                    Recruitment fee: {parseFloat(selectedApplication.job.recruiter_fee_amount).toLocaleString()} {selectedApplication.job.recruiter_fee_currency || "USD"} (paid by employer — worker owes zero fees)
+                    Recruitment fee: {parseFloat(selectedApplication.job.recruiter_fee_amount).toLocaleString()} {selectedApplication.job.recruiter_fee_currency || "USDC"} (paid by employer — worker owes zero fees)
                   </p>
                 )}
                 <p className="text-xs text-gray-500">

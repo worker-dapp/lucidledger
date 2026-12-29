@@ -52,7 +52,7 @@ router.post('/recruiter/bulk-status', verifyToken,
   }),
   jobApplicationController.bulkUpdateApplicationStatusAsRecruiter);
 
-// --- the one record route -------------------------------------------------------------
+// --- the record routes -------------------------------------------------------------
 //
 // Both parties act on an application: the employer accepts or rejects, the worker signs or
 // declines. The employer is named by the posting rather than the application, hence `via`.
@@ -63,5 +63,14 @@ router.patch('/:applicationId/status', verifyToken,
     via: { model: JobPosting, key: 'job_posting_id' }
   }),
   jobApplicationController.updateApplicationStatus);
+
+// The message the worker signs to accept. The handler answers the worker only.
+router.get('/:applicationId/offer', verifyToken,
+  authorize('applicationParty', {
+    model: JobApplication,
+    paramName: 'applicationId',
+    via: { model: JobPosting, key: 'job_posting_id' }
+  }),
+  jobApplicationController.getOffer);
 
 module.exports = router;

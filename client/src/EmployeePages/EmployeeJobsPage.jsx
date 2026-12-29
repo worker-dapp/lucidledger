@@ -9,8 +9,16 @@ import { useAuth } from "../hooks/useAuth";
 import EmployeeLayout from "../components/EmployeeLayout";
 import { useEmployee } from "../components/EmployeeContext";
 
+const VERIFICATION_LABELS = {
+  manual: 'Manual verification by a supervisor',
+  qr: 'QR code clock-in',
+  nfc: 'NFC badge clock-in',
+};
+const verificationText = (selected) =>
+  selected.split(',').map((key) => VERIFICATION_LABELS[key.trim()] || key.trim()).join(', ');
+
 const EmployeeJobsPageInner = () => {
-  const { user, primaryWallet, smartWalletAddress, login } = useAuth();
+  const { user, primaryWallet, login } = useAuth();
   const { employeeData, isLoading: profileLoading } = useEmployee();
   const navigate = useNavigate();
   const [jobs, setJobs] = useState([]);
@@ -165,7 +173,8 @@ const EmployeeJobsPageInner = () => {
             ...app.job,
             is_saved: app.is_saved,
             application_status: app.application_status,
-            application_id: app.id
+            application_id: app.id,
+            offer_version: app.offer_version
           }));
       }
       
@@ -349,58 +358,27 @@ const EmployeeJobsPageInner = () => {
 
     setSigning(true);
     try {
-      // Get the embedded wallet provider for EIP-712 signing
+      // The server builds the message from the job's current terms. If they are not the terms
+      // on this page, show the new ones and let the worker decide again.
+      const { data: current } = await apiService.getOffer(selectedJob.application_id);
+      if (current.offer_version !== selectedJob.offer_version) {
+        const updated = { ...selectedJob, ...current.job, offer_version: current.offer_version };
+        setJobs(jobs.map(job => job.application_id === updated.application_id ? updated : job));
+        setSelectedJob(updated);
+        setFeeDisclosureAck(false);
+        alert('The terms of this offer have changed since you opened this page. Please review them, then sign if you still agree.');
+        return;
+      }
+
       const provider = await primaryWallet.getEthereumProvider();
-
-      const domain = {
-        name: "LucidLedger",
-        version: "1",
-        chainId: 84532,
-      };
-      const types = {
-        EIP712Domain: [
-          { name: "name", type: "string" },
-          { name: "version", type: "string" },
-          { name: "chainId", type: "uint256" },
-        ],
-        OfferAcceptance: [
-          { name: "jobPostingId", type: "uint256" },
-          { name: "applicationId", type: "uint256" },
-          { name: "worker", type: "address" },
-          { name: "jobTitle", type: "string" },
-          { name: "paymentAmount", type: "string" },
-          { name: "timestamp", type: "uint256" },
-        ],
-      };
-      const timestamp = Math.floor(Date.now() / 1000);
-      const paymentAmount = selectedJob.salary
-        ? `${selectedJob.salary} ${selectedJob.currency || 'USD'} / ${selectedJob.pay_frequency || 'period'}`
-        : 'See contract';
-      const message = {
-        jobPostingId: String(selectedJob.id),
-        applicationId: String(selectedJob.application_id),
-        worker: smartWalletAddress,
-        jobTitle: selectedJob.title || selectedJob.jobTitle || '',
-        paymentAmount,
-        timestamp: String(timestamp),
-      };
-
-      const msgParams = JSON.stringify({
-        domain,
-        types,
-        primaryType: "OfferAcceptance",
-        message,
-      });
-
       const signature = await provider.request({
         method: "eth_signTypedData_v4",
-        params: [primaryWallet.address, msgParams],
+        params: [primaryWallet.address, JSON.stringify(current.offer)],
       });
 
-      // Send signature + status update to backend
       await apiService.updateApplicationStatus(selectedJob.application_id, 'signed', {
         offer_signature: signature,
-        signed_message: { domain, types, message },
+        offer_version: current.offer_version,
       });
 
       const remainingJobs = jobs.filter(job => job.application_id !== selectedJob.application_id);
@@ -882,6 +860,14 @@ const EmployeeJobsPageInner = () => {
                   </div>
                 )}
 
+                {/* How work is verified: part of what the worker signs */}
+                {selectedJob.selected_oracles && (
+                  <div>
+                    <h4 className="font-semibold text-[#0D3B66] mb-2">✅ How Your Work Is Verified</h4>
+                    <p className="text-gray-600 leading-relaxed">{verificationText(selectedJob.selected_oracles)}</p>
+                  </div>
+                )}
+
                 {/* Additional Information */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {selectedJob.additional_compensation && (
@@ -1152,6 +1138,14 @@ const EmployeeJobsPageInner = () => {
                   <div>
                     <h4 className="font-semibold text-[#0D3B66] mb-2">🛠️ Required Skills</h4>
                     <p className="text-gray-600 leading-relaxed">{selectedJob.skills}</p>
+                  </div>
+                )}
+
+                {/* How work is verified: part of what the worker signs */}
+                {selectedJob.selected_oracles && (
+                  <div>
+                    <h4 className="font-semibold text-[#0D3B66] mb-2">✅ How Your Work Is Verified</h4>
+                    <p className="text-gray-600 leading-relaxed">{verificationText(selectedJob.selected_oracles)}</p>
                   </div>
                 )}
 

@@ -125,6 +125,10 @@ const attachContact = async (req, privy) => {
       req.user.email = privyUser?.email?.address?.toLowerCase() || null;
       req.user.phone = privyUser?.phone?.number || null;
       req.user.smartWallet = privyUser?.smartWallet?.address || null;
+      // The keys that sign for this login. A smart wallet is a contract and cannot sign itself.
+      req.user.signingWallets = (privyUser?.linkedAccounts || [])
+        .filter((account) => account.type === 'wallet' && account.address)
+        .map((account) => account.address);
       return;
     } catch (error) {
       console.error(`Privy user lookup failed (attempt ${attempt} of 2):`, error.message);

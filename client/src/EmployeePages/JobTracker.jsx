@@ -144,6 +144,7 @@ const JobTrackerInner = () => {
           application_status: "deployed",
           deployed_at: dc.deployed_at,
           contract_snapshot: dc.contract_snapshot,
+          offer_accepted_at: dc.contract_snapshot?.snapshot_taken_at, // taken when the worker signed
           source: "deployed_contract"
         }));
 
@@ -160,6 +161,7 @@ const JobTrackerInner = () => {
           deployed_at: dc.deployed_at,
           completed_at: dc.updated_at,
           contract_snapshot: dc.contract_snapshot,
+          offer_accepted_at: dc.contract_snapshot?.snapshot_taken_at, // taken when the worker signed
           source: "deployed_contract"
         }));
 
@@ -179,6 +181,7 @@ const JobTrackerInner = () => {
           mediator: dc.mediator,
           employer_name: dc.employer?.company_name,
           contract_snapshot: dc.contract_snapshot,
+          offer_accepted_at: dc.contract_snapshot?.snapshot_taken_at, // taken when the worker signed
           source: "deployed_contract"
         }));
 
@@ -196,6 +199,7 @@ const JobTrackerInner = () => {
           closed_at: dc.updated_at,
           employer_name: dc.employer?.company_name,
           contract_snapshot: dc.contract_snapshot,
+          offer_accepted_at: dc.contract_snapshot?.snapshot_taken_at, // taken when the worker signed
           source: "deployed_contract"
         }));
 
@@ -862,13 +866,13 @@ const JobTrackerInner = () => {
                         <div className="bg-gray-50 p-4 rounded-lg">
                           <p className="text-xs font-semibold text-gray-500 mb-1">Compensation</p>
                           <p className="text-sm text-gray-700">
-                            {selectedContract.payment_currency || selectedContract.currency || "USD"} {selectedContract.payment_amount || selectedContract.salary}/{selectedContract.pay_frequency}
+                            {selectedContract.payment_currency || selectedContract.currency || "USDC"} {selectedContract.payment_amount || selectedContract.salary}/{selectedContract.pay_frequency}
                           </p>
                         </div>
                         <div className="bg-gray-50 p-4 rounded-lg">
                           <p className="text-xs font-semibold text-gray-500 mb-1">{activeTab === "completed" ? "Completed" : "Signed"}</p>
                           <p className="text-sm text-gray-700">
-                            {formatDate(activeTab === "completed" ? selectedContract.completed_at : (selectedContract.deployed_at || selectedContract.offer_accepted_at || selectedContract.applied_at))}
+                            {formatDate(activeTab === "completed" ? selectedContract.completed_at : (selectedContract.offer_accepted_at || selectedContract.deployed_at || selectedContract.applied_at))}
                           </p>
                         </div>
                         <div className="bg-gray-50 p-4 rounded-lg">

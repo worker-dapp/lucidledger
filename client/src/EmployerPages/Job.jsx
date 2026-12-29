@@ -32,7 +32,7 @@ export default function Job() {
     notificationEmail: "",
     JobType: "",
     jobPay: "",
-    currency: "",
+    currency: "USDC",
     payFrequency: "",
     additionalCompensation: "",
     employeeBenefits: "",

@@ -13,9 +13,10 @@ const { toPublicPosting, publicPostingColumns } = require('../utils/publicPostin
 //                 update — afterwards the lifecycle moves through the activate, close
 //                 and delete routes, so it cannot be jumped by writing the column
 //   positions_filled, application_count, accepted_count  derived from other tables
+// `currency` is absent: contracts pay USDC, so the column keeps its default.
 const ALLOWED_POSTING_FIELDS = [
   'title', 'template_id', 'positions_available', 'application_deadline',
-  'job_type', 'location_type', 'location', 'salary', 'currency', 'pay_frequency',
+  'job_type', 'location_type', 'location', 'salary', 'pay_frequency',
   'additional_compensation', 'employee_benefits', 'selected_oracles',
   'responsibilities', 'skills', 'description',
   'company_name', 'company_description'
@@ -79,7 +80,6 @@ class JobPostingController {
           job_type: jobPostingData.job_type || template.job_type,
           location_type: jobPostingData.location_type || template.location_type,
           salary: jobPostingData.salary !== undefined ? jobPostingData.salary : template.base_salary,
-          currency: jobPostingData.currency || template.currency,
           pay_frequency: jobPostingData.pay_frequency || template.pay_frequency,
           additional_compensation: jobPostingData.additional_compensation || template.additional_compensation,
           employee_benefits: jobPostingData.employee_benefits || template.employee_benefits,
@@ -401,7 +401,7 @@ class JobPostingController {
   // Assign or unassign a recruiter to a job posting
   static async assignRecruiter(req, res) {
     try {
-      const { recruiter_id, recruiter_fee_amount, recruiter_fee_currency } = req.body;
+      const { recruiter_id, recruiter_fee_amount } = req.body;
 
       // The route guard loaded the posting and proved the caller owns it. Previously there
       // was no ownership check: any approved employer could assign a recruiter to any other
@@ -417,12 +417,11 @@ class JobPostingController {
         }
         await job.update({
           recruiter_id,
-          recruiter_fee_amount: recruiter_fee_amount || null,
-          recruiter_fee_currency: recruiter_fee_currency || 'USD'
+          recruiter_fee_amount: recruiter_fee_amount || null
         });
       } else {
         // Unassign
-        await job.update({ recruiter_id: null, recruiter_fee_amount: null, recruiter_fee_currency: 'USD' });
+        await job.update({ recruiter_id: null, recruiter_fee_amount: null });
       }
 
       const updated = await JobPosting.findByPk(id, {

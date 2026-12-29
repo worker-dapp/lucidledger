@@ -2,7 +2,6 @@ import React from "react";
 
 export default function EmploymentType({ formData, handleChange }) {
   const jobTypes = ["Full Time", "Part Time", "Temporary", "Contract", "Permanent (employee)"];
-  const currencies = ["USD", "EUR", "GBP", "INR", "JPY"];
   const payFrequencies = ["hourly", "per day", "per week", "per month", "piece rate"];
   const additionalCompOptions = ["Bonus", "Commission", "Tip"];
   const benefits = [
@@ -94,23 +93,8 @@ export default function EmploymentType({ formData, handleChange }) {
       {/* Currency & Pay Frequency */}
       <div className="grid grid-cols-2 gap-4">
         <div>
-          <label className="block font-medium mb-1">
-            Currency <span className="text-red-500">*</span>
-          </label>
-          <select
-            name="currency"
-            value={formData.currency || ""}
-            onChange={handleChange}
-            required
-            className="w-full border p-2 rounded"
-          >
-            <option value="">Select Currency</option>
-            {currencies.map((cur) => (
-              <option key={cur} value={cur}>
-                {cur}
-              </option>
-            ))}
-          </select>
+          <p className="block font-medium mb-1">Currency</p>
+          <p className="w-full border p-2 rounded bg-gray-50 text-gray-700">USDC (1 USDC = about 1 US dollar)</p>
         </div>
 
         <div>
