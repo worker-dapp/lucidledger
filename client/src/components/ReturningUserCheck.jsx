@@ -12,6 +12,7 @@ const ReturningUserCheck = ({ loginLabel, onNew, onLogout }) => {
       {loginLabel && (
         <p className="text-gray-600">
           You are logged in with <span className="font-medium text-gray-800 break-all">{loginLabel}</span>.
+          There is no account for this login yet.
         </p>
       )}
       {!returning ? (
