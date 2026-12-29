@@ -10,7 +10,10 @@ after(() => {
   if (realAdmins === undefined) delete process.env.ADMIN_EMAILS; else process.env.ADMIN_EMAILS = realAdmins;
 });
 
-const PRIVY_USER = { email: { address: 'Ann@X.com' }, phone: { number: '+1' }, smartWallet: { address: '0xa' } };
+const PRIVY_USER = {
+  email: { address: 'Ann@X.com' }, phone: { number: '+1' }, smartWallet: { address: '0xa' },
+  linkedAccounts: [{ type: 'email', address: 'Ann@X.com' }, { type: 'wallet', address: '0xk' }, { type: 'smart_wallet', address: '0xa' }]
+};
 const clientFailing = (times) => {
   const client = { calls: 0, async getUser() { client.calls += 1; if (client.calls <= times) throw new Error('down'); return PRIVY_USER; } };
   return client;
@@ -28,7 +31,7 @@ test('one Privy hiccup is retried', async () => {
   const client = clientFailing(1);
   await attachContact(req, client);
   assert.strictEqual(client.calls, 2);
-  assert.deepStrictEqual(req.user, { email: 'ann@x.com', phone: '+1', smartWallet: '0xa' });
+  assert.deepStrictEqual(req.user, { email: 'ann@x.com', phone: '+1', smartWallet: '0xa', signingWallets: ['0xk'] });
   assert.ok(!req.contactLookupFailed);
 });
 

@@ -348,6 +348,11 @@ class ApiService {
     return this.request('/job-applications/applied');
   }
 
+  // The message to sign for an offer, built by the server from the current terms.
+  async getOffer(applicationId) {
+    return this.request(`/job-applications/${applicationId}/offer`);
+  }
+
   async updateApplicationStatus(applicationId, status, extraData = {}) {
     return this.request(`/job-applications/${applicationId}/status`, {
       method: 'PATCH',

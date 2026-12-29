@@ -56,6 +56,11 @@ const JobApplication = sequelize.define('JobApplication', {
   contract_snapshot: {
     type: DataTypes.JSONB,
     allowNull: true
+  },
+  // The signed_offers row for the current offer. offer_signature is only on older rows.
+  signed_offer_id: {
+    type: DataTypes.BIGINT,
+    allowNull: true
   }
 }, {
   tableName: 'job_applications',

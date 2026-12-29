@@ -1,4 +1,4 @@
-const { JobApplication, SavedJob, JobPosting, Employee, Employer } = require('../models');
+const { JobApplication, SavedJob, JobPosting, Employee, Employer, SignedOffer } = require('../models');
 const { Op } = require('sequelize');
 const { sequelize } = require('../config/database');
 const { logAction } = require('./auditLogController');
@@ -6,6 +6,8 @@ const { scopeToCaller } = require('../middleware/authorize');
 const { resolveEmployee } = require('../services/identityService');
 const { toPublicPosting } = require('../utils/publicPosting');
 const { allowedFrom } = require('../utils/applicationRules');
+const { walletProblem } = require('../utils/verifiedContact');
+const { offerMessage, offerVersion, offerSigner, signatureProblem } = require('../utils/offerMessage');
 
 // Matches rows whose status is in `statuses`. SQL's IN never matches null, which older
 // rows use for "not reviewed yet".
@@ -17,6 +19,15 @@ const statusIn = (statuses) => ({
 });
 
 class StatusChangedError extends Error {}
+class OfferRefusedError extends Error {
+  constructor(problem) { super(problem.message); this.problem = problem; }
+}
+// The posting as it was when the worker signed, for showing on the contract later.
+const SNAPSHOT_FIELDS = [
+  'title', 'salary', 'currency', 'pay_frequency', 'location', 'location_type', 'job_type',
+  'responsibilities', 'description', 'employee_benefits', 'additional_compensation',
+  'selected_oracles', 'application_deadline', 'company_name', 'company_description'
+];
 const STATUS_CHANGED = 'This application has changed since you opened it. Please refresh and try again.';
 
 // Self-dealing: the same person acting as both sides of a contract.
@@ -273,6 +284,7 @@ exports.applyToJob = async (req, res) => {
         offer_signed_at: null,
         blockchain_deployment_status: 'not_deployed',
         contract_snapshot: null,
+        signed_offer_id: null, // the signed_offers row itself stays
       });
       console.log('✅ Application reset for re-apply:', application.id);
     } else {
@@ -380,7 +392,14 @@ exports.getAppliedJobs = async (req, res) => {
     // employer's recruiter terms (#164).
     res.status(200).json({
       success: true,
-      data: applications.map((app) => ({ ...app.toJSON(), job: toPublicPosting(app.job) }))
+      data: applications.map((app) => ({
+        ...app.toJSON(),
+        job: toPublicPosting(app.job),
+        // Lets the page tell that the terms it is showing are still the ones to sign.
+        ...(app.application_status === 'accepted' && app.job && req.user?.smartWallet
+          ? { offer_version: offerVersion(offerMessage({ application: app, job: app.job, worker: req.user.smartWallet })) }
+          : {})
+      }))
     });
   } catch (error) {
     console.error('Error fetching applied jobs:', error);
@@ -392,6 +411,71 @@ exports.getAppliedJobs = async (req, res) => {
   }
 };
 
+// GET /api/job-applications/:applicationId/offer — the message the worker signs, and the
+// terms it was built from.
+exports.getOffer = async (req, res) => {
+  try {
+    const application = req.resource;
+    const employee = await resolveEmployee(req);
+    if (!employee || String(application.employee_id) !== String(employee.id)) {
+      return res.status(403).json({ success: false, message: 'Only the worker can sign this offer' });
+    }
+    if (application.application_status !== 'accepted') {
+      return res.status(409).json({ success: false, message: STATUS_CHANGED });
+    }
+    const problem = walletProblem(req);
+    if (problem) return res.status(problem.status).json({ success: false, message: problem.message });
+
+    const job = await JobPosting.findByPk(application.job_posting_id);
+    const offer = offerMessage({ application, job, worker: req.user.smartWallet });
+    res.status(200).json({
+      success: true,
+      data: { offer, offer_version: offerVersion(offer), job: toPublicPosting(job) }
+    });
+  } catch (error) {
+    console.error('Error preparing offer:', error);
+    res.status(500).json({ success: false, message: 'Error preparing the offer' });
+  }
+};
+
+// Record the worker's signature. The message is built again here from the terms as they are
+// now, with the rows locked, so the record cannot differ from what the job says.
+const signOffer = (req, applicationId, from) => sequelize.transaction(async (transaction) => {
+  const application = await JobApplication.findOne({
+    where: { id: applicationId, ...statusIn(from) },
+    transaction,
+    lock: transaction.LOCK.UPDATE
+  });
+  if (!application) throw new StatusChangedError();
+  const job = await JobPosting.findByPk(application.job_posting_id, { transaction, lock: transaction.LOCK.SHARE });
+
+  const { offer_signature: signature, offer_version: version } = req.body;
+  const offer = offerMessage({ application, job, worker: req.user.smartWallet });
+  const problem = signatureProblem({ offer, version, signature, wallets: req.user.signingWallets });
+  if (problem) throw new OfferRefusedError(problem);
+
+  // The server's clock, never a date from the request.
+  const signedAt = new Date();
+  const record = await SignedOffer.create({
+    job_application_id: application.id,
+    job_posting_id: job.id,
+    employee_id: application.employee_id,
+    message: offer,
+    signature,
+    signer_address: offerSigner(offer, signature),
+    signed_at: signedAt
+  }, { transaction });
+
+  const snapshot = Object.fromEntries(SNAPSHOT_FIELDS.map((field) => [field, job[field]]));
+  await application.update({
+    application_status: 'signed',
+    offer_accepted_at: signedAt,
+    offer_signed_at: signedAt,
+    signed_offer_id: record.id,
+    contract_snapshot: { ...snapshot, snapshot_taken_at: signedAt.toISOString() }
+  }, { transaction });
+});
+
 // The worker signs or declines their offer. Employers and recruiters accept or reject
 // through the bulk routes below.
 // PATCH /api/job-applications/:applicationId/status
@@ -400,7 +484,7 @@ exports.getAppliedJobs = async (req, res) => {
 // caller is one of the two parties. Which change each may make is applicationRules.js.
 exports.updateApplicationStatus = async (req, res) => {
   try {
-    const { status, offer_signature } = req.body;
+    const { status } = req.body;
 
     if (!status) {
       return res.status(400).json({
@@ -420,61 +504,16 @@ exports.updateApplicationStatus = async (req, res) => {
     if (!from.includes(application.application_status)) {
       return res.status(409).json({ success: false, message: STATUS_CHANGED });
     }
-    if (status === 'signed' && (typeof offer_signature !== 'string' || !offer_signature)) {
-      return res.status(400).json({ success: false, message: 'A signature is required to sign the offer' });
-    }
-
-    const updates = { application_status: status };
     if (status === 'signed') {
-      // The server's clock, never a date from the request.
-      const signedAt = new Date();
-      updates.offer_accepted_at = signedAt;
-      updates.offer_signed_at = signedAt;
-      updates.offer_signature = offer_signature;
-
-      // Note: server-side signature verification deferred — x-wallet-address is the smart
-      // wallet (contract address) while the actual signer is the underlying EOA, which are
-      // intentionally different in Privy's account abstraction model. Correct verification
-      // requires storing the EOA address in the DB. Tracked as v0.4.0 issue #89.
-
-      // Capture immutable snapshot of job posting terms at signing time
-      const jobPosting = await JobPosting.findByPk(application.job_posting_id, {
-        attributes: [
-          'title', 'salary', 'currency', 'pay_frequency',
-          'location', 'location_type', 'job_type', 'responsibilities',
-          'description', 'employee_benefits', 'additional_compensation',
-          'selected_oracles', 'application_deadline', 'company_name',
-          'company_description'
-        ]
+      const problem = walletProblem(req);
+      if (problem) return res.status(problem.status).json({ success: false, message: problem.message });
+      await signOffer(req, application.id, from);
+    } else {
+      // The status is matched again in the update, so two requests at once cannot both win.
+      const [updated] = await JobApplication.update({ application_status: status }, {
+        where: { id: application.id, ...statusIn(from) }
       });
-      if (jobPosting) {
-        updates.contract_snapshot = {
-          title: jobPosting.title,
-          salary: jobPosting.salary,
-          currency: jobPosting.currency,
-          pay_frequency: jobPosting.pay_frequency,
-          location: jobPosting.location,
-          location_type: jobPosting.location_type,
-          job_type: jobPosting.job_type,
-          responsibilities: jobPosting.responsibilities,
-          description: jobPosting.description,
-          employee_benefits: jobPosting.employee_benefits,
-          additional_compensation: jobPosting.additional_compensation,
-          selected_oracles: jobPosting.selected_oracles,
-          application_deadline: jobPosting.application_deadline,
-          company_name: jobPosting.company_name,
-          company_description: jobPosting.company_description,
-          snapshot_taken_at: new Date().toISOString()
-        };
-      }
-    }
-
-    // The status is matched again in the update, so two requests at once cannot both win.
-    const [updated] = await JobApplication.update(updates, {
-      where: { id: application.id, ...statusIn(from) }
-    });
-    if (updated !== 1) {
-      return res.status(409).json({ success: false, message: STATUS_CHANGED });
+      if (updated !== 1) throw new StatusChangedError();
     }
     await application.reload();
 
@@ -501,6 +540,13 @@ exports.updateApplicationStatus = async (req, res) => {
       data: application
     });
   } catch (error) {
+    if (error instanceof StatusChangedError) {
+      return res.status(409).json({ success: false, message: STATUS_CHANGED });
+    }
+    if (error instanceof OfferRefusedError) {
+      const { status: code, ...body } = error.problem;
+      return res.status(code).json({ success: false, ...body });
+    }
     console.error('Error updating application status:', error);
     res.status(500).json({
       success: false,

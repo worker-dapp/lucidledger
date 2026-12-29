@@ -116,6 +116,11 @@ const DeployedContract = sequelize.define('DeployedContract', {
   contract_snapshot: {
     type: DataTypes.JSONB,
     allowNull: true
+  },
+  // What the worker signed. The database refuses to change it once set.
+  signed_offer_id: {
+    type: DataTypes.BIGINT,
+    allowNull: true
   }
 }, {
   tableName: 'deployed_contracts',

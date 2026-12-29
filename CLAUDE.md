@@ -162,6 +162,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `JobPosting` - Job listings with oracle config (positions_available, positions_filled, selected_oracles)
 - `JobApplication` - Links employees to jobs (application_status, offer_accepted_at)
 - `SavedJob` - Employee's saved jobs (removed when application is submitted)
+- `SignedOffer` - What a worker signed: message, signature, signing address (append-only)
 - `ContractTemplate` - Reusable contract templates for employers
 - `DeployedContract` - On-chain contract records (contract_address, status, payment_amount, mediator_id)
 - `OracleVerification` - Oracle verification records
@@ -170,7 +171,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 038)
+- SQL files in `server/migrations/` (001 through 039)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -308,6 +309,9 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
    - Save → `saved_jobs` record (can unsave)
    - Apply → `job_applications` record, removes from saved_jobs
    - Employer reviews → accepts/rejects application
+   - Worker signs the offer: the server builds the message from the current terms
+     (`utils/offerMessage.js`), checks the signature against the login's own wallets in Privy, and
+     keeps message + signature in `signed_offers`, which the database never lets change (#194)
 
 5. **Contract Deployment** (AwaitingDeploymentTab):
    - Accepted applications appear for contract deployment
