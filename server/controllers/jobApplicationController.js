@@ -5,6 +5,19 @@ const { logAction } = require('./auditLogController');
 const { scopeToCaller } = require('../middleware/authorize');
 const { resolveEmployee } = require('../services/identityService');
 const { toPublicPosting } = require('../utils/publicPosting');
+const { allowedFrom } = require('../utils/applicationRules');
+
+// Matches rows whose status is in `statuses`. SQL's IN never matches null, which older
+// rows use for "not reviewed yet".
+const statusIn = (statuses) => ({
+  [Op.or]: [
+    { application_status: statuses.filter((s) => s !== null) },
+    ...(statuses.includes(null) ? [{ application_status: null }] : [])
+  ]
+});
+
+class StatusChangedError extends Error {}
+const STATUS_CHANGED = 'This application has changed since you opened it. Please refresh and try again.';
 
 // Self-dealing: the same person acting as both sides of a contract.
 //
@@ -379,15 +392,15 @@ exports.getAppliedJobs = async (req, res) => {
   }
 };
 
-// Update application status (for employers, or recruiters acting on assigned jobs)
+// The worker signs or declines their offer. Employers and recruiters accept or reject
+// through the bulk routes below.
 // PATCH /api/job-applications/:applicationId/status
 //
 // authorize('applicationParty') loaded the application and its posting and proved the
-// caller is one of the two parties. Previously there was no ownership check at all: any
-// authenticated caller could accept, reject or sign any application by id (#149).
+// caller is one of the two parties. Which change each may make is applicationRules.js.
 exports.updateApplicationStatus = async (req, res) => {
   try {
-    const { status, offer_signature, offer_signed_at } = req.body;
+    const { status, offer_signature } = req.body;
 
     if (!status) {
       return res.status(400).json({
@@ -398,18 +411,26 @@ exports.updateApplicationStatus = async (req, res) => {
 
     const application = req.resource;
 
-    const updates = { application_status: status };
-    if (status === 'accepted') {
-      updates.offer_sent_at = new Date();
+    const employee = await resolveEmployee(req);
+    const isWorker = !!employee && String(application.employee_id) === String(employee.id);
+    const from = isWorker ? allowedFrom('worker', status) : null;
+    if (!from) {
+      return res.status(403).json({ success: false, message: 'You cannot make this change to the application' });
     }
+    if (!from.includes(application.application_status)) {
+      return res.status(409).json({ success: false, message: STATUS_CHANGED });
+    }
+    if (status === 'signed' && (typeof offer_signature !== 'string' || !offer_signature)) {
+      return res.status(400).json({ success: false, message: 'A signature is required to sign the offer' });
+    }
+
+    const updates = { application_status: status };
     if (status === 'signed') {
-      updates.offer_accepted_at = new Date();
-      if (offer_signature) {
-        updates.offer_signature = offer_signature;
-      }
-      if (offer_signed_at) {
-        updates.offer_signed_at = offer_signed_at;
-      }
+      // The server's clock, never a date from the request.
+      const signedAt = new Date();
+      updates.offer_accepted_at = signedAt;
+      updates.offer_signed_at = signedAt;
+      updates.offer_signature = offer_signature;
 
       // Note: server-side signature verification deferred — x-wallet-address is the smart
       // wallet (contract address) while the actual signer is the underlying EOA, which are
@@ -448,25 +469,24 @@ exports.updateApplicationStatus = async (req, res) => {
       }
     }
 
-    application.set(updates);
-    await application.save();
+    // The status is matched again in the update, so two requests at once cannot both win.
+    const [updated] = await JobApplication.update(updates, {
+      where: { id: application.id, ...statusIn(from) }
+    });
+    if (updated !== 1) {
+      return res.status(409).json({ success: false, message: STATUS_CHANGED });
+    }
+    await application.reload();
 
-    if (status === 'accepted' || status === 'rejected' || status === 'declined') {
+    if (status === 'declined') {
       // The posting was already loaded by the route guard to establish ownership.
       const jobForLog = req.resourceParent;
-      const isWorkerDecline = status === 'declined';
-      // Actor derived from the record and the posting, never from the body: actor_type and
-      // actor_id used to be client-supplied, so audit entries could be attributed to
-      // anyone. A decline is the worker's action by definition; the rest are the
-      // employer's, and the guard has already proved the caller is one of the two.
       await logAction({
-        actorType: isWorkerDecline ? 'employee' : 'employer',
-        actorId: isWorkerDecline ? application.employee_id : (jobForLog?.employer_id || null),
+        actorType: 'employee',
+        actorId: employee.id,
         actorName: null,
-        actionType: isWorkerDecline ? 'offer_declined' : (status === 'accepted' ? 'application_accepted' : 'application_rejected'),
-        actionDescription: isWorkerDecline
-          ? `Worker declined offer for "${jobForLog?.title || 'job'}"`
-          : `Application ${status} for "${jobForLog?.title || 'job'}"`,
+        actionType: 'offer_declined',
+        actionDescription: `Worker declined offer for "${jobForLog?.title || 'job'}"`,
         entityType: 'job_application',
         entityId: application.id,
         entityIdentifier: jobForLog?.title || `Application #${application.id}`,
@@ -633,6 +653,11 @@ const bulkUpdateScoped = async (req, res, { column, as, role }) => {
       });
     }
 
+    const from = allowedFrom(as, status);
+    if (!from) {
+      return res.status(403).json({ success: false, message: 'You cannot make this change to an application' });
+    }
+
     // Resolve which of the requested applications the caller may actually act on, by
     // joining to the posting that names the owner.
     const owned = await JobApplication.findAll({
@@ -661,12 +686,17 @@ const bulkUpdateScoped = async (req, res, { column, as, role }) => {
     if (status === 'accepted') {
       updates.offer_sent_at = new Date();
     }
-    if (status === 'signed') {
-      updates.offer_accepted_at = new Date();
-    }
 
+    // All or nothing here too: if any application is no longer waiting for review, none change.
     const ownedIds = owned.map((app) => app.id);
-    const [updatedCount] = await JobApplication.update(updates, { where: { id: ownedIds } });
+    const updatedCount = await sequelize.transaction(async (transaction) => {
+      const [count] = await JobApplication.update(updates, {
+        where: { id: ownedIds, ...statusIn(from) },
+        transaction
+      });
+      if (count !== ownedIds.length) throw new StatusChangedError();
+      return count;
+    });
 
     // Log one audit entry per application — only for employer-facing accept/reject
     // decisions. The actor is the verified caller; it is no longer read from the body.
@@ -694,6 +724,9 @@ const bulkUpdateScoped = async (req, res, { column, as, role }) => {
       updated: updatedCount
     });
   } catch (error) {
+    if (error instanceof StatusChangedError) {
+      return res.status(409).json({ success: false, message: STATUS_CHANGED });
+    }
     console.error('Error bulk updating applications:', error);
     res.status(500).json({
       success: false,

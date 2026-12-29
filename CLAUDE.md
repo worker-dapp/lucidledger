@@ -118,6 +118,11 @@ const caller = await resolveEmployer(req);   // keyed on req.authSubject, set by
 logs per-file errors and continues, so a failed migration alone does not stop the server —
 that assertion is what makes the guarantee real. Do not remove it.
 
+**Being involved in a record is not permission for every change to it.** Route guards check the
+first; `server/utils/applicationRules.js` holds who may make each application status change, and
+what recording a contract or recruiter fee requires. `deployed` and `completed` are set only by
+the server. Add new status changes to that table, never as a check in a handler.
+
 **Email and phone are contact details copied from the login**, on every role, by the server
 (`utils/verifiedContact.js`), never from the request body. Employers, recruiters and mediators
 need both; workers may have either. If Privy cannot be reached, `verifyToken` sets
@@ -160,7 +165,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 036)
+- SQL files in `server/migrations/` (001 through 037)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.

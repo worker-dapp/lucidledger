@@ -145,7 +145,7 @@ export const sendBatchTransaction = async ({
       throw new Error(`Missing AA configuration: ${config.missing.join(", ")}`);
     }
 
-    updateStatus(TxSteps.SIGNING_USEROP, "Sign batch in your wallet...");
+    updateStatus(TxSteps.SIGNING_USEROP, "Sign in your wallet...");
 
     const txHash = await smartWalletClient.sendTransaction({
       calls: calls.map((call) => ({
@@ -162,7 +162,7 @@ export const sendBatchTransaction = async ({
       throw new Error("Transaction reverted on-chain. The batch call failed.");
     }
 
-    updateStatus(TxSteps.SUCCESS, "Batch confirmed!");
+    updateStatus(TxSteps.SUCCESS, "Transaction confirmed!");
 
     return {
       hash: txHash,

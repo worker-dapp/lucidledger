@@ -3,6 +3,7 @@ const { Op } = require('sequelize');
 const { logAction } = require('./auditLogController');
 const { resolveEmployee, resolveEmployer, resolveMediator, isAdminRequest } = require('../services/identityService');
 const { toPublicPosting } = require('../utils/publicPosting');
+const { contractProblem } = require('../utils/applicationRules');
 
 // What the people on a contract see of each other. The profile rows also carry street
 // address, phone, the login subject and, for employers, the admin's approval record —
@@ -90,6 +91,13 @@ const pickAllowedFields = (payload, allowedFields) => {
   }, {});
 };
 
+class ContractRefusedError extends Error {
+  constructor({ status, message }) {
+    super(message);
+    this.status = status;
+  }
+}
+
 class DeployedContractController {
   // Create a deployed contract record
   static async createDeployedContract(req, res) {
@@ -165,18 +173,34 @@ class DeployedContractController {
       // Copy the snapshot captured at signing time from job_applications.
       // This is the source of truth — it reflects what the worker saw when they signed,
       // not the current state of the job posting (which may have changed since).
-      const application = await JobApplication.findOne({
-        where: { job_posting_id, employee_id },
-        attributes: ['contract_snapshot']
+      //
+      // The signed application is locked, then moved to 'deployed' with the contract, so one
+      // signed offer yields one contract even if two requests arrive together.
+      const [job, employerParty, employeeParty] = await Promise.all([
+        JobPosting.findByPk(job_posting_id, { attributes: ['id', 'title', 'employer_id'] }),
+        Employer.findByPk(employer_id, { attributes: ['id', 'auth_subject'] }),
+        Employee.findByPk(employee_id, { attributes: ['id', 'auth_subject'] })
+      ]);
+
+      const deployedContract = await sequelize.transaction(async (transaction) => {
+        const application = await JobApplication.findOne({
+          where: { job_posting_id, employee_id, application_status: 'signed' },
+          transaction,
+          lock: transaction.LOCK.UPDATE
+        });
+
+        const problem = contractProblem({ job, employer: employerParty, employee: employeeParty, application });
+        if (problem) throw new ContractRefusedError(problem);
+
+        if (application.contract_snapshot) {
+          createPayload.contract_snapshot = application.contract_snapshot;
+        }
+        const created = await DeployedContract.create(createPayload, { transaction });
+        await application.update({ application_status: 'deployed' }, { transaction });
+        return created;
       });
-      if (application?.contract_snapshot) {
-        createPayload.contract_snapshot = application.contract_snapshot;
-      }
 
-      const deployedContract = await DeployedContract.create(createPayload);
-
-      const jobPostingForLog = await JobPosting.findByPk(job_posting_id, { attributes: ['title'] });
-      const jobTitleForLog = jobPostingForLog?.title || `Job #${job_posting_id}`;
+      const jobTitleForLog = job.title || `Job #${job_posting_id}`;
 
       await logAction({
         actorType: 'employer',
@@ -205,6 +229,9 @@ class DeployedContractController {
         message: 'Deployed contract created successfully'
       });
     } catch (error) {
+      if (error instanceof ContractRefusedError) {
+        return res.status(error.status).json({ success: false, message: error.message });
+      }
       console.error('Error creating deployed contract:', error);
       res.status(500).json({
         success: false,
