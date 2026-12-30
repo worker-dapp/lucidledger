@@ -251,6 +251,10 @@ class ApiService {
     });
   }
 
+  async checkContractTerms(id) {
+    return this.request(`/deployed-contracts/${id}/check-terms`, { method: 'POST' });
+  }
+
   async completeContractWithPayment(id, paymentData) {
     return this.request(`/deployed-contracts/${id}/complete-with-payment`, {
       method: 'POST',

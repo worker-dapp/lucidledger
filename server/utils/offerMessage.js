@@ -96,6 +96,26 @@ const offerMessage = ({ application, job, worker }) => ({
   }
 });
 
+// Verification methods as the blockchain names them. Older jobs say "manual_verification".
+const verificationMethods = (selected) => [...new Set(text(selected).split(',')
+  .map((method) => method.trim())
+  .filter(Boolean)
+  .map((method) => (method === 'manual_verification' ? 'manual' : method)))].sort();
+
+// The parts of a signed offer that its contract must carry. `amount` is null if none was signed
+// in USDC, which older offers call USD.
+const signedTerms = ({ message }) => {
+  const [, amount = null, payFrequency = null] = /^(\d+(?:\.\d+)?) USDC? \/ (.*)$/.exec(message.pay) || [];
+  return {
+    worker: message.worker,
+    jobId: message.jobPostingId,
+    pay: message.pay,
+    amount,
+    payFrequency,
+    verification: verificationMethods(message.workVerification)
+  };
+};
+
 // ethers derives the domain type itself and refuses to be given it.
 const parts = ({ domain, types: { EIP712Domain: _domain, ...types }, message }) => [domain, types, message];
 
@@ -142,5 +162,5 @@ const changesProblem = ({ changes, confirmed }) => (changes.length > 0 && confir
   : null);
 
 module.exports = {
-  offerTerms, termsVersion, changedTerms, appliedTermsProblem, offerMessage, offerVersion, offerSigner, signatureProblem, changesProblem
+  offerTerms, signedTerms, termsVersion, changedTerms, appliedTermsProblem, offerMessage, offerVersion, offerSigner, signatureProblem, changesProblem
 };

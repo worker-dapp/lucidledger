@@ -62,7 +62,8 @@ async function runMigrationsOnStartup() {
       '038-one-role-per-login.sql',
       '039-signed-offers.sql',
       '040-usdc-currency.sql',
-      '041-applied-terms.sql'
+      '041-applied-terms.sql',
+      '042-contract-check.sql'
     ];
 
     for (const file of migrationFiles) {

@@ -3,6 +3,7 @@ import { AlertTriangle, Loader2, XCircle, Zap, ExternalLink, HandCoins } from "l
 import EmployeeLayout from "../components/EmployeeLayout";
 import { useEmployee } from "../components/EmployeeContext";
 import EmployeeNavbar from "../components/EmployeeNavbar";
+import ContractCheck from "../components/ContractCheck";
 import Footer from "../components/Footer";
 import { useNavigate } from "react-router-dom";
 import apiService from "../services/api";
@@ -13,6 +14,10 @@ import { formatDay } from "../utils/dates";
 import QrClockModal from "./QrClockModal";
 
 const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.blockscout.com";
+
+// What ContractCheck needs from a contract, kept apart from the job's own id.
+const checkOf = ({ id, signed_offer_id, terms_check, terms_check_details }) =>
+  ({ id, signed_offer_id, terms_check, terms_check_details });
 
 const TxRow = ({ tx, formatDate, basescanUrl }) => (
   <div className="p-4 hover:bg-gray-50 transition-all">
@@ -145,6 +150,7 @@ const JobTrackerInner = () => {
           application_status: "deployed",
           deployed_at: dc.deployed_at,
           contract_snapshot: dc.contract_snapshot,
+          check: checkOf(dc),
           offer_accepted_at: dc.contract_snapshot?.snapshot_taken_at, // taken when the worker signed
           source: "deployed_contract"
         }));
@@ -162,6 +168,7 @@ const JobTrackerInner = () => {
           deployed_at: dc.deployed_at,
           completed_at: dc.updated_at,
           contract_snapshot: dc.contract_snapshot,
+          check: checkOf(dc),
           offer_accepted_at: dc.contract_snapshot?.snapshot_taken_at, // taken when the worker signed
           source: "deployed_contract"
         }));
@@ -182,6 +189,7 @@ const JobTrackerInner = () => {
           mediator: dc.mediator,
           employer_name: dc.employer?.company_name,
           contract_snapshot: dc.contract_snapshot,
+          check: checkOf(dc),
           offer_accepted_at: dc.contract_snapshot?.snapshot_taken_at, // taken when the worker signed
           source: "deployed_contract"
         }));
@@ -200,6 +208,7 @@ const JobTrackerInner = () => {
           closed_at: dc.updated_at,
           employer_name: dc.employer?.company_name,
           contract_snapshot: dc.contract_snapshot,
+          check: checkOf(dc),
           offer_accepted_at: dc.contract_snapshot?.snapshot_taken_at, // taken when the worker signed
           source: "deployed_contract"
         }));
@@ -696,6 +705,10 @@ const JobTrackerInner = () => {
                         </p>
                       </div>
 
+                      {selectedContract.check && (
+                        <ContractCheck key={selectedContract.check.id} contract={selectedContract.check} viewer="worker" />
+                      )}
+
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="bg-gray-50 p-4 rounded-lg">
                           <p className="text-xs font-semibold text-gray-500 mb-1">Original Amount</p>
@@ -858,6 +871,10 @@ const JobTrackerInner = () => {
                           )}
                         </div>
                       </div>
+
+                      {selectedContract.check && (
+                        <ContractCheck key={selectedContract.check.id} contract={selectedContract.check} viewer="worker" />
+                      )}
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="bg-gray-50 p-4 rounded-lg">
@@ -1078,6 +1095,9 @@ const JobTrackerInner = () => {
                       </div>
                       <div className="mt-2 text-xs text-gray-600">
                         <span>Escrow: {contract.payment_currency || "USDC"} {contract.payment_amount}</span>
+                      </div>
+                      <div className="mt-2">
+                        <ContractCheck contract={contract.check} viewer="worker" />
                       </div>
                       {contract.dispute_reason && (
                         <p className="mt-2 text-xs text-yellow-800 bg-yellow-100 p-2 rounded">

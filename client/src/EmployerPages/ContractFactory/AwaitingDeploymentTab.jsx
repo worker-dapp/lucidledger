@@ -9,33 +9,23 @@ import {
 } from "../../contracts/deployViaFactory";
 import { TxSteps, checkAAConfiguration, parseAAError } from "../../contracts/aaClient";
 import { useAuth } from "../../hooks/useAuth";
+import ContractCheck from "../../components/ContractCheck";
+import { verificationText } from "../../utils/verification";
 
 const USDC_DECIMALS = 6;
 
-// Oracle types currently registered on-chain. Unregistered types are filtered out
-// so the factory doesn't revert. Expand this list as new oracles are deployed.
+// Oracle types currently registered on-chain; the factory refuses any other. Expand this list
+// as new oracles are deployed.
 const REGISTERED_ORACLE_TYPES = ["manual", "qr", "nfc"];
 
-/**
- * Parse the comma-separated selected_oracles string from the DB into
- * an array of on-chain oracle type keys, filtering to only registered types.
- *
- * DB stores keys like "manual_verification" (legacy) or "manual" (current).
- * Maps legacy names to on-chain keys.
- */
-const parseOracleTypes = (selectedOracles) => {
-  if (!selectedOracles) return [];
-
-  // Map legacy DB names to on-chain registry keys
-  const legacyMap = {
-    manual_verification: "manual",
-  };
-
-  return selectedOracles
-    .split(",")
-    .map((s) => s.trim())
-    .map((s) => legacyMap[s] || s)
-    .filter((s) => REGISTERED_ORACLE_TYPES.includes(s));
+// Contracts are funded from `signed_terms`, which the server reads from the offer the worker
+// signed, never from the job or profile as they are now. Why this one can't be, or null.
+const deploymentProblem = (terms) => {
+  if (!terms) return "No signed offer on record";
+  if (!(Number(terms.amount) > 0)) return "No pay in the signed offer";
+  const unsupported = terms.verification.filter((type) => !REGISTERED_ORACLE_TYPES.includes(type));
+  if (unsupported.length > 0) return `Can't be verified yet: ${verificationText(unsupported.join(","))}`;
+  return null;
 };
 
 // Deployment step messages for UI
@@ -114,12 +104,14 @@ const AwaitingDeploymentTab = ({ employerId }) => {
     });
   };
 
+  const deployable = applications.filter((app) => !deploymentProblem(app.signed_terms));
+
   const handleSelectAll = () => {
-    if (selectedIds.size === applications.length) {
+    if (selectedIds.size === deployable.length) {
       setSelectedIds(new Set());
       return;
     }
-    setSelectedIds(new Set(applications.map((app) => app.id)));
+    setSelectedIds(new Set(deployable.map((app) => app.id)));
   };
 
   const handleStatusChange = ({ step, message }) => {
@@ -131,35 +123,30 @@ const AwaitingDeploymentTab = ({ employerId }) => {
    * Validate applications and build deployment configurations.
    * Returns array of valid deployments for batch deployment.
    */
-  const validateAndBuildDeployments = async (selectedApps) => {
+  const validateAndBuildDeployments = (selectedApps) => {
     const deployments = [];
 
     for (let i = 0; i < selectedApps.length; i++) {
       const app = selectedApps[i];
       const job = app.job;
       const employee = app.employee;
+      const terms = app.signed_terms;
 
       if (!job || !employee) {
         throw new Error(`Application ${app.id}: Missing job or employee data`);
       }
 
-      if (!employee.wallet_address) {
-        throw new Error(
-          `Application ${app.id}: Worker ${employee.first_name} ${employee.last_name} has no wallet address`
-        );
-      }
-
-      const paymentAmount = Number(job.salary || 0);
-      if (paymentAmount <= 0) {
-        throw new Error(`Application ${app.id}: Job has no salary set`);
+      const problem = deploymentProblem(terms);
+      if (problem) {
+        throw new Error(`${employee.first_name} ${employee.last_name}, ${job.title}: ${problem}. Nothing was deployed.`);
       }
 
       deployments.push({
         applicationId: app.id,
-        workerAddress: employee.wallet_address,
-        paymentAmountUSD: paymentAmount,
-        jobId: job.id,
-        oracleTypes: parseOracleTypes(job.selected_oracles),
+        workerAddress: terms.worker,
+        paymentAmountUSD: terms.amount,
+        jobId: terms.jobId,
+        oracleTypes: terms.verification,
         job,
         employee,
       });
@@ -191,23 +178,19 @@ const AwaitingDeploymentTab = ({ employerId }) => {
     setDeploymentStep(TxSteps.PREPARING_USEROP);
     setDeploymentMessage("Preparing deployment...");
 
-    const selectedApps = applications.filter((app) => selectedIds.has(app.id));
-
     try {
-      // Validate and build deployment configurations
+      // Load them again just before money moves: another tab may have deployed one of these,
+      // and the server would refuse to record a second contract after it was funded.
       setDeploymentMessage("Validating applications...");
-      const deployments = await validateAndBuildDeployments(selectedApps);
-
-      // Check again just before money moves: another tab may have deployed one of these, and
-      // the server would refuse to record a second contract after it was funded.
       const current = await apiService.getApplicationsByEmployer("signed");
-      const stillSigned = new Set((current?.data || []).map((app) => String(app.id)));
-      if (selectedApps.some((app) => !stillSigned.has(String(app.id)))) {
+      const selectedApps = (current?.data || []).filter((app) => selectedIds.has(app.id));
+      if (selectedApps.length !== selectedIds.size) {
         throw new Error("One or more of these offers has already been deployed or has changed. Nothing was deployed.");
       }
+      const deployments = validateAndBuildDeployments(selectedApps);
 
       // Calculate total USDC needed
-      const totalUSDC = deployments.reduce((sum, d) => sum + d.paymentAmountUSD, 0);
+      const totalUSDC = deployments.reduce((sum, d) => sum + Number(d.paymentAmountUSD), 0);
 
       // Check USDC balance
       setDeploymentMessage("Checking USDC balance...");
@@ -241,21 +224,17 @@ const AwaitingDeploymentTab = ({ employerId }) => {
         const deployment = deployments[i];
         const contractAddress = result.contractAddresses[i];
 
+        let recorded;
         try {
-          await apiService.createDeployedContract({
+          recorded = await apiService.createDeployedContract({
             job_posting_id: deployment.jobId,
             employee_id: deployment.employee.id,
             employer_id: deployment.job.employer_id,
             contract_address: contractAddress,
             payment_amount: deployment.paymentAmountUSD,
             payment_currency: "USDC",
-            payment_frequency: deployment.job.pay_frequency || null,
             status: "active",
-            selected_oracles: deployment.job.selected_oracles || "manual_verification",
             contract_version: 2,
-            oracle_addresses: deployment.oracleTypes.length > 0
-              ? deployment.oracleTypes.join(",")
-              : null,
             verification_status: "pending",
             deployment_tx_hash: result.txHash,
           });
@@ -270,6 +249,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
           applicationId: deployment.applicationId,
           workerName: `${deployment.employee?.first_name || ""} ${deployment.employee?.last_name || ""}`.trim(),
           contractAddress,
+          contract: recorded.data,
           txHash: result.txHash,
           basescanUrl: `${import.meta.env.VITE_BASESCAN_URL || 'https://base-sepolia.blockscout.com'}/address/${contractAddress}`,
         });
@@ -345,7 +325,8 @@ const AwaitingDeploymentTab = ({ employerId }) => {
         <div>
           <h2 className="text-2xl font-semibold text-[#0D3B66]">Awaiting Deployment</h2>
           <p className="text-sm text-gray-500">
-            Signed offers ready for blockchain deployment on Base Sepolia.
+            Signed offers ready for blockchain deployment on Base Sepolia. Each contract is funded
+            on the terms the worker signed.
           </p>
         </div>
         <div className="flex items-center gap-2 text-sm text-gray-600">
@@ -413,20 +394,20 @@ const AwaitingDeploymentTab = ({ employerId }) => {
               </p>
               <div className="mt-3 space-y-2">
                 {deployedContracts.map((contract) => (
-                  <div
-                    key={contract.applicationId}
-                    className="flex items-center justify-between text-sm bg-white rounded-lg p-3 border border-green-100"
-                  >
-                    <span className="text-gray-700">{contract.workerName}</span>
-                    <a
-                      href={contract.basescanUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-1 text-blue-600 hover:text-blue-800"
-                    >
-                      View on-chain
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
+                  <div key={contract.applicationId} className="bg-white rounded-lg p-3 border border-green-100 space-y-2">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-gray-700">{contract.workerName}</span>
+                      <a
+                        href={contract.basescanUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-1 text-blue-600 hover:text-blue-800"
+                      >
+                        View on-chain
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                    <ContractCheck contract={contract.contract} viewer="employer" />
                   </div>
                 ))}
               </div>
@@ -446,7 +427,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
-              checked={selectedIds.size === applications.length && applications.length > 0}
+              checked={selectedIds.size === deployable.length && deployable.length > 0}
               onChange={handleSelectAll}
               className="rounded border-gray-300 text-purple-600 focus:ring-purple-500"
             />
@@ -462,7 +443,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
                 <th className="text-left font-medium px-6 py-3">Worker</th>
                 <th className="text-left font-medium px-6 py-3">Role</th>
                 <th className="text-left font-medium px-6 py-3">Signed</th>
-                <th className="text-left font-medium px-6 py-3">Payment (USDC)</th>
+                <th className="text-left font-medium px-6 py-3">Signed Pay</th>
                 <th className="text-left font-medium px-6 py-3">Wallet</th>
               </tr>
             </thead>
@@ -471,7 +452,8 @@ const AwaitingDeploymentTab = ({ employerId }) => {
                 const employee = application.employee;
                 const job = application.job;
                 const isDeploying = currentDeployingId === application.id;
-                const hasWallet = Boolean(employee?.wallet_address);
+                const terms = application.signed_terms;
+                const problem = deploymentProblem(terms);
 
                 return (
                   <tr
@@ -484,7 +466,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
                           type="checkbox"
                           checked={selectedIds.has(application.id)}
                           onChange={() => toggleSelect(application.id)}
-                          disabled={!hasWallet || isDeploying}
+                          disabled={Boolean(problem) || isDeploying}
                           className="rounded border-gray-300 text-purple-600 focus:ring-purple-500 disabled:opacity-50"
                         />
                         <div>
@@ -505,15 +487,15 @@ const AwaitingDeploymentTab = ({ employerId }) => {
                         : "--"}
                     </td>
                     <td className="px-6 py-4 text-gray-700">
-                      {job?.salary || "--"} USDC / {job?.pay_frequency || "--"}
+                      {terms?.pay || "--"}
                     </td>
                     <td className="px-6 py-4">
-                      {hasWallet ? (
-                        <span className="text-xs text-gray-500 font-mono">
-                          {employee.wallet_address.slice(0, 6)}...{employee.wallet_address.slice(-4)}
-                        </span>
+                      {problem ? (
+                        <span className="text-xs text-amber-700">{problem}</span>
                       ) : (
-                        <span className="text-xs text-amber-600">No wallet</span>
+                        <span className="text-xs text-gray-500 font-mono">
+                          {terms.worker.slice(0, 6)}...{terms.worker.slice(-4)}
+                        </span>
                       )}
                     </td>
                   </tr>

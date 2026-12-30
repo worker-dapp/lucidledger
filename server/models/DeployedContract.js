@@ -121,6 +121,20 @@ const DeployedContract = sequelize.define('DeployedContract', {
   signed_offer_id: {
     type: DataTypes.BIGINT,
     allowNull: true
+  },
+  // Whether the contract on the blockchain matches that offer: 'matches', 'differs' or
+  // 'unchecked'. Only the server sets these (services/contractCheckService.js).
+  terms_check: {
+    type: DataTypes.STRING(20),
+    allowNull: true
+  },
+  terms_check_details: {
+    type: DataTypes.JSONB,
+    allowNull: true
+  },
+  terms_checked_at: {
+    type: DataTypes.DATE,
+    allowNull: true
   }
 }, {
   tableName: 'deployed_contracts',

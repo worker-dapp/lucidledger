@@ -60,7 +60,7 @@ WorkContractFactory deployed to: 0xNEW_FACTORY_ADDRESS
 ============================================================
 ```
 
-### 4. Update Frontend Configuration
+### 4. Update Configuration
 
 Edit `client/.env`:
 
@@ -68,7 +68,17 @@ Edit `client/.env`:
 VITE_FACTORY_ADDRESS=0xNEW_FACTORY_ADDRESS
 ```
 
-### 5. Restart Frontend
+Edit `server/.env`. Keep the old address too, so contracts already made through it can still be
+checked against what their workers signed:
+
+```bash
+FACTORY_ADDRESS=0xNEW_FACTORY_ADDRESS,0xOLD_FACTORY_ADDRESS
+```
+
+In production, update the GitHub variables `VITE_FACTORY_ADDRESS` (new address only) and
+`FACTORY_ADDRESS` (both).
+
+### 5. Restart
 
 ```bash
 # If using Docker:

@@ -181,7 +181,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 041)
+- SQL files in `server/migrations/` (001 through 042)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -333,7 +333,12 @@ forms do not offer a choice.
 
 5. **Contract Deployment** (AwaitingDeploymentTab):
    - Accepted applications appear for contract deployment
-   - Employer deploys ManualWorkContract via factory with USDC escrow
+   - Employer deploys ManualWorkContract via factory with USDC escrow, on the pay, wallet and
+     verification in the signed offer (`signed_terms`), not the job as it is now
+   - When the contract is recorded, the server reads our factory's event from the blockchain and
+     compares it with the signed offer (`services/contractCheckService.js`, #73). `terms_check` is
+     `matches`, `differs` or `unchecked`; the contract is recorded either way, and `unchecked` must
+     never be shown as a match. Needs `FACTORY_ADDRESS`; keep replaced factories in that list
    - Worker signs contract on-chain
 
 6. **Job Status Transitions**:
@@ -377,6 +382,11 @@ PRIVY_ISSUER=privy.io
 # (server-side lookup keyed by the JWT sub), so it cannot be granted via a request header
 # or by writing to the database.
 ADMIN_EMAILS=admin@example.com
+
+# Blockchain. FACTORY_ADDRESS: same as the client's; comma-separated if a factory was replaced
+BASE_RPC_URL=https://sepolia.base.org
+USDC_ADDRESS=0x036CbD53842c5426634e7929541eC2318f3dCF7e
+FACTORY_ADDRESS=your_factory_address
 
 # Demo Mode
 DEMO_MODE=true

@@ -8,7 +8,7 @@ const { toPublicPosting } = require('../utils/publicPosting');
 const { allowedFrom, reapplyProblem } = require('../utils/applicationRules');
 const { walletProblem } = require('../utils/verifiedContact');
 const {
-  offerTerms, changedTerms, appliedTermsProblem, offerMessage, offerVersion, offerSigner, signatureProblem, changesProblem
+  offerTerms, signedTerms, changedTerms, appliedTermsProblem, offerMessage, offerVersion, offerSigner, signatureProblem, changesProblem
 } = require('../utils/offerMessage');
 
 // Matches rows whose status is in `statuses`. SQL's IN never matches null, which older
@@ -624,9 +624,17 @@ exports.getApplicationsByEmployer = async (req, res) => {
       order: [['created_at', 'DESC']]
     });
 
+    // A signed offer waiting for its contract comes with the terms that contract must carry.
+    const offerIds = applications.filter((app) => app.application_status === 'signed').map((app) => app.signed_offer_id).filter(Boolean);
+    const offers = offerIds.length > 0 ? await SignedOffer.findAll({ where: { id: offerIds } }) : [];
+    const termsById = new Map(offers.map((offer) => [String(offer.id), signedTerms(offer.message)]));
+
     res.status(200).json({
       success: true,
-      data: applications,
+      data: applications.map((app) => ({
+        ...app.toJSON(),
+        ...(app.application_status === 'signed' ? { signed_terms: termsById.get(String(app.signed_offer_id)) ?? null } : {})
+      })),
       count: applications.length
     });
   } catch (error) {

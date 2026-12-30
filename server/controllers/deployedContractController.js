@@ -1,10 +1,12 @@
-const { DeployedContract, JobPosting, Employee, Employer, Mediator, PaymentTransaction, JobApplication, RecruiterFeePayment, Recruiter, sequelize } = require('../models');
+const { DeployedContract, JobPosting, Employee, Employer, Mediator, PaymentTransaction, JobApplication, SignedOffer, RecruiterFeePayment, Recruiter, sequelize } = require('../models');
 const { Op } = require('sequelize');
 const { logAction } = require('./auditLogController');
 const { resolveEmployee, resolveEmployer, resolveMediator, isAdminRequest } = require('../services/identityService');
 const { scopeToCaller, scopeProblem } = require('../middleware/authorize');
 const { toPublicPosting } = require('../utils/publicPosting');
 const { contractProblem, mediatorProblem } = require('../utils/applicationRules');
+const { signedTerms } = require('../utils/offerMessage');
+const { checkContract } = require('../services/contractCheckService');
 
 // What the people on a contract see of each other. The profile rows also carry street
 // address, phone, the login subject and, for employers, the admin's approval record —
@@ -90,6 +92,47 @@ const pickAllowedFields = (payload, allowedFields) => {
     }
     return acc;
   }, {});
+};
+
+// Checks a recorded contract against what the worker signed, and saves the answer. The contract
+// is already on record and probably funded (#61), so this never throws.
+const checkRecordedContract = async (contract, { tries = 1 } = {}) => {
+  try {
+    const [signedOffer, employer, job] = await Promise.all([
+      contract.signed_offer_id ? SignedOffer.findByPk(contract.signed_offer_id) : null,
+      Employer.findByPk(contract.employer_id, { attributes: ['wallet_address'] }),
+      JobPosting.findByPk(contract.job_posting_id, { attributes: ['title'] })
+    ]);
+    const { result, details, amount } = await checkContract({
+      offer: signedOffer?.message,
+      employerWallet: employer?.wallet_address,
+      contractAddress: contract.contract_address,
+      txHash: contract.deployment_tx_hash,
+      tries
+    });
+    await contract.update({
+      terms_check: result,
+      terms_check_details: details,
+      terms_checked_at: new Date(),
+      ...(amount ? { payment_amount: amount } : {}) // what the contract really holds
+    });
+    if (result === 'differs') {
+      await logAction({
+        actorType: 'system',
+        actorId: null,
+        actorName: null,
+        actionType: 'contract_terms_differ',
+        actionDescription: `Contract for "${job?.title || 'job'}" does not match the signed offer: ${details.differences.map((d) => d.field).join(', ')}`,
+        entityType: 'deployed_contract',
+        entityId: contract.id,
+        entityIdentifier: job?.title || `Contract #${contract.id}`,
+        newValue: { contract_address: contract.contract_address, ...details },
+        employerId: contract.employer_id,
+      });
+    }
+  } catch (error) {
+    console.error('Error checking contract against the signed offer:', error);
+  }
 };
 
 class ContractRefusedError extends Error {
@@ -181,10 +224,26 @@ class DeployedContractController {
           createPayload.contract_snapshot = application.contract_snapshot;
         }
         createPayload.signed_offer_id = application.signed_offer_id;
+        createPayload.terms_check = 'unchecked'; // until checkRecordedContract below
+        // The terms on record are the signed ones, not what the request says.
+        const signedOffer = application.signed_offer_id
+          ? await SignedOffer.findByPk(application.signed_offer_id, { transaction })
+          : null;
+        if (signedOffer) {
+          const terms = signedTerms(signedOffer.message);
+          Object.assign(createPayload, {
+            payment_amount: terms.amount ?? payment_amount,
+            payment_frequency: terms.payFrequency,
+            selected_oracles: terms.verification.join(',') || 'manual_verification',
+            oracle_addresses: terms.verification.join(',') || null
+          });
+        }
         const created = await DeployedContract.create(createPayload, { transaction });
         await application.update({ application_status: 'deployed' }, { transaction });
         return created;
       });
+
+      await checkRecordedContract(deployedContract, { tries: 3 });
 
       const jobTitleForLog = job.title || `Job #${job_posting_id}`;
 
@@ -225,6 +284,16 @@ class DeployedContractController {
         error: error.message
       });
     }
+  }
+
+  // Check again a contract that could not be checked, or was recorded before checks existed.
+  // A definite answer is kept: the blockchain record it came from cannot change.
+  // The guard proved the caller is its employer, worker or assigned mediator, or an admin.
+  static async checkContractTerms(req, res) {
+    const contract = req.resource;
+    if (!['matches', 'differs'].includes(contract.terms_check)) await checkRecordedContract(contract);
+    const { id, payment_amount, terms_check, terms_check_details, terms_checked_at } = contract;
+    res.status(200).json({ success: true, data: { id, payment_amount, terms_check, terms_check_details, terms_checked_at } });
   }
 
   // Get deployed contracts for an employer (optionally filtered by status)

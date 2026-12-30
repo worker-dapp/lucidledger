@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const { ethers } = require('ethers');
 const {
-  offerTerms, termsVersion, changedTerms, appliedTermsProblem, offerMessage, offerVersion, offerSigner, signatureProblem, changesProblem
+  offerTerms, signedTerms, termsVersion, changedTerms, appliedTermsProblem, offerMessage, offerVersion, offerSigner, signatureProblem, changesProblem
 } = require('./offerMessage');
 
 const key = ethers.Wallet.createRandom();
@@ -101,4 +101,16 @@ test('applying is refused unless the page showed the current terms', () => {
     assert.strictEqual(appliedTermsProblem({ job: { ...job, ...changed }, version })?.code, 'TERMS_CHANGED');
   }
   assert.strictEqual(appliedTermsProblem({ job, version: undefined })?.code, 'TERMS_CHANGED');
+});
+
+test('the terms a contract must carry are read from the signed offer', () => {
+  const terms = (job) => signedTerms(offerMessage({ application: { id: 1 }, job: { id: 2, currency: 'USDC', ...job }, worker: '0xW' }));
+  assert.deepStrictEqual(terms({ salary: '1200.50', pay_frequency: 'monthly', selected_oracles: 'qr, manual_verification' }), {
+    worker: '0xW', jobId: '2', pay: '1200.50 USDC / monthly', amount: '1200.50', payFrequency: 'monthly', verification: ['manual', 'qr']
+  });
+  assert.strictEqual(terms({ salary: '1.00', currency: 'USD' }).amount, '1.00');
+  assert.strictEqual(terms({ salary: '1.00', currency: 'EUR' }).amount, null);
+  const none = terms({ salary: null, selected_oracles: null });
+  assert.strictEqual(none.amount, null);
+  assert.deepStrictEqual(none.verification, []);
 });

@@ -31,6 +31,10 @@ router.patch('/:id/status', verifyToken,
   authorize('contractParty', { model: DeployedContract }),
   DeployedContractController.updateDeployedContractStatus);
 
+router.post('/:id/check-terms', verifyToken,
+  authorize('contractParty', { model: DeployedContract }),
+  DeployedContractController.checkContractTerms);
+
 // Paying is the employer's act alone, so this asks who owns the contract, not who is party to it.
 router.post('/:id/complete-with-payment', verifyToken,
   authorize('ownedByEmployer', { model: DeployedContract }),
