@@ -289,6 +289,10 @@ const verifyAdmin = (req, res, next) => {
   req.adminEmail = req.user.email;
   next();
 };
+// Declares every route behind this check as admin-only, in the form authorize() uses, so
+// those routes need nothing more on their own lines.
+verifyAdmin.policy = 'admin';
+verifyAdmin.enforced = true;
 
 const requireApprovedEmployer = async (req, res, next) => {
   try {

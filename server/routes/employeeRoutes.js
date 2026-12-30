@@ -1,6 +1,7 @@
 const express = require('express');
 const EmployeeController = require('../controllers/employeeController');
 const { verifyToken } = require('../middleware/authMiddleware');
+const { authorize, declarePolicy } = require('../middleware/authorize');
 
 const router = express.Router();
 
@@ -13,7 +14,8 @@ const router = express.Router();
 // which is what GET /api/profile-status answers, resolving off the verified JWT subject.
 // A caller has no legitimate reason to name a profile other than its own, so the route
 // that would let it do so does not exist.
-router.post('/', verifyToken, EmployeeController.createEmployee);
-router.put('/:id', verifyToken, EmployeeController.updateEmployee);
+router.post('/', verifyToken, declarePolicy('ownerFromCaller'), EmployeeController.createEmployee);
+router.put('/:id', verifyToken, authorize('self', { allowAdmin: false }),
+  EmployeeController.updateEmployee);
 
 module.exports = router;

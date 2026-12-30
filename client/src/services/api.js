@@ -46,10 +46,10 @@ class ApiService {
     } catch (error) {
       console.error(`API request failed for ${endpoint}:`, error);
       console.error('Request URL:', url);
-      console.error('Request config:', { 
+      // Never log the headers: they carry the login token.
+      console.error('Request config:', {
         method: config.method || 'GET',
-        headers: config.headers,
-        hasBody: !!config.body 
+        hasBody: !!config.body
       });
       
       // Provide more helpful error messages
@@ -274,13 +274,6 @@ class ApiService {
   }
 
   // Oracle Verification API methods
-  async createOracleVerification(verificationData) {
-    return this.request('/oracle-verifications', {
-      method: 'POST',
-      body: JSON.stringify(verificationData),
-    });
-  }
-
   async getOracleVerifications(contractId) {
     return this.request(`/oracle-verifications?contract_id=${contractId}`);
   }

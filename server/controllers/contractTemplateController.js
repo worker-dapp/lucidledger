@@ -1,5 +1,5 @@
 const { ContractTemplate } = require('../models');
-const { scopeToCaller } = require('../middleware/authorize');
+const { scopeToCaller, scopeProblem } = require('../middleware/authorize');
 const { pickAllowedFields } = require('../utils/fields');
 
 // Exactly the fields a client may write. employer_id is absent by design: ownership is
@@ -56,10 +56,8 @@ class ContractTemplateController {
       const scope = await scopeToCaller(req);
       if (!scope) {
         // Not an employer (and not an admin). There is no set of templates to return.
-        return res.status(403).json({
-          success: false,
-          message: 'Employer profile not found'
-        });
+        const problem = scopeProblem(req, 'Employer profile not found');
+        return res.status(problem.status).json({ success: false, message: problem.message });
       }
 
       const templates = await ContractTemplate.findAll({

@@ -181,18 +181,17 @@ class RecruiterController {
   // Create a recruiter fee payment record
   static async createFeePayment(req, res) {
     try {
-      const { job_posting_id, recruiter_id, employer_id, fee_amount, tx_hash, payment_reference_id, notes } = req.body;
+      const { job_posting_id, recruiter_id, fee_amount, tx_hash, payment_reference_id, notes } = req.body;
 
-      if (!job_posting_id || !recruiter_id || !employer_id || !fee_amount) {
-        return res.status(400).json({ success: false, message: 'job_posting_id, recruiter_id, employer_id, and fee_amount are required' });
+      if (!job_posting_id || !recruiter_id || !fee_amount) {
+        return res.status(400).json({ success: false, message: 'job_posting_id, recruiter_id, and fee_amount are required' });
       }
 
-      // Validate the caller is the employer they claim to be paying as — the fee must
-      // be employer-funded. Authorize off the verified identity, the same way
-      // deployedContractController does.
+      // The fee must be employer-funded, so the payer is the calling employer. The body
+      // cannot name one.
       const employer = await resolveEmployer(req);
-      if (!employer || String(employer.id) !== String(employer_id)) {
-        return res.status(403).json({ success: false, message: 'You do not have permission to record a fee payment for this employer' });
+      if (!employer) {
+        return res.status(403).json({ success: false, message: 'Employer profile not found' });
       }
 
       const job = await JobPosting.findByPk(job_posting_id, { attributes: ['id', 'employer_id', 'recruiter_id'] });
@@ -258,7 +257,7 @@ class RecruiterController {
       const payment = await RecruiterFeePayment.create({
         job_posting_id,
         recruiter_id,
-        employer_id,
+        employer_id: employer.id,
         deployed_contract_id,
         fee_amount,
         payment_status,

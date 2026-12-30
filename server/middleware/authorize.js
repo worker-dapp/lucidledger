@@ -69,11 +69,12 @@ const callerRoles = (req) => {
 // Each check is a predicate over { req, record, roles, paramName, as } returning a
 // boolean. It returns false — never throws — when the caller simply holds no such role.
 const POLICIES = {
-  // The caller's own employee/employer row. Used by profile reads and updates.
+  // The caller's own row, named by its id in the route. Used by profile updates and by the
+  // two contract lists whose address carries the worker's or mediator's id.
   self: {
     requiresRecord: false,
     async check({ req, roles, paramName, as, from = 'params' }) {
-      const caller = as === 'employer' ? await roles.employer() : await roles.employee();
+      const caller = await roles[as]();
       return !!caller && String(caller.id) === String(req[from]?.[paramName]);
     }
   },
@@ -177,7 +178,7 @@ const POLICY_NAMES = Object.keys(POLICIES);
  * @param {object} [opts.model]        Sequelize model to load the record from.
  * @param {string} [opts.paramName]    Path param holding the id. Default 'id'.
  * @param {boolean} [opts.allowAdmin]  Admins bypass the policy. Default true.
- * @param {string} [opts.as]           For 'self': 'employee' (default) or 'employer'.
+ * @param {string} [opts.as]           For 'self': 'employee' (default), 'employer' or 'mediator'.
  * @param {object} [opts.via]          `{ model, key }` — load a related record and hand it
  *                                     to the policy as `parent`. For record types whose
  *                                     owner lives one hop away: a job application's
@@ -199,6 +200,7 @@ const POLICY_NAMES = Object.keys(POLICIES);
  * replace.
  */
 const ID_SOURCES = ['params', 'query', 'body'];
+const SELF_ROLES = ['employee', 'employer', 'mediator'];
 
 const authorize = (policy, {
   model = null, paramName = 'id', allowAdmin = true, as = 'employee', via = null, from = 'params'
@@ -216,6 +218,11 @@ const authorize = (policy, {
   }
   if (via && (!via.model || !via.key)) {
     throw new Error(`authorize('${policy}'): via needs both { model, key }.`);
+  }
+  if (!SELF_ROLES.includes(as)) {
+    throw new Error(
+      `authorize('${policy}'): as must be one of ${SELF_ROLES.join(', ')}, got '${as}'.`
+    );
   }
   if (!ID_SOURCES.includes(from)) {
     throw new Error(
@@ -267,7 +274,7 @@ const authorize = (policy, {
       const ok = await entry.check({ req, record, parent, roles: callerRoles(req), paramName, as, from });
       if (!ok) {
         // Without the login's email there is no telling whether this is an admin.
-        if (allowAdmin && req.contactLookupFailed) {
+        if ((allowAdmin || policy === 'admin') && req.contactLookupFailed) {
           return res.status(LOOKUP_FAILED.status).json({ success: false, message: LOOKUP_FAILED.message });
         }
         return res.status(403).json({ success: false, message: 'Forbidden' });
@@ -280,7 +287,7 @@ const authorize = (policy, {
     }
   };
 
-  // PR C's deny-by-default assertion walks the live router stack — it cannot grep source,
+  // The deny-by-default check (utils/routePolicies.js) walks the live router stack — it cannot grep source,
   // because a router-level `router.use(verifyToken)` is invisible on the route lines (see
   // notes/authorization-primer-and-route-inventory.md §2.2). A stack walk sees only an
   // anonymous closure, so the declared policy is attached as metadata for it to read, and
@@ -297,7 +304,7 @@ const authorize = (policy, {
   return guard;
 };
 
-// Declarations for routes that no guard can cover. PR C's assertion accepts a route whose
+// Declarations for routes that no guard can cover. The route check accepts a route whose
 // stack carries a .policy from either source; .enforced distinguishes them.
 //
 // Where to read it: Express wraps each handler in a Layer, and a Layer copies only the
@@ -306,7 +313,7 @@ const authorize = (policy, {
 //     route.stack.map((layer) => layer.handle.policy)     // not layer.policy
 //
 // layer.policy is always undefined, which looks exactly like an unannotated route. Cost an
-// hour once; noted so PR C does not pay it again.
+// hour once.
 const DECLARATIONS = {
   // The handler calls scopeToCaller() and discards client filters. A list route cannot be
   // guarded: there is no record to load, and the scoping has to happen where the query is
@@ -343,7 +350,7 @@ const DECLARATION_NAMES = Object.keys(DECLARATIONS);
  *     ContractTemplateController.getTemplatesByEmployer);
  *
  * Calls next() and nothing else. Its only purpose is to be visible to the startup
- * assertion in PR C, which walks the live router stack — it cannot grep source, because a
+ * check in utils/routePolicies.js, which walks the live router stack — it cannot grep source, because a
  * router-level `router.use(verifyToken)` is invisible on the route lines.
  *
  * This is a promise the route makes about its handler, and unlike authorize() nothing
@@ -423,9 +430,14 @@ const scopeToCaller = async (req, { column = 'employer_id', as = 'employer', all
   return { [column]: caller.id };
 };
 
+// How to answer when scopeToCaller() returns null on a list admins may also read. If the
+// login's email could not be checked, the caller may be an admin, so say "try again" and
+// not that they lack access (#191). Lists that pass allowAdmin: false don't need this.
+const scopeProblem = (req, message) => (req.contactLookupFailed ? LOOKUP_FAILED : { status: 403, message });
+
 // POLICIES is exported for its tests: the predicates are pure over a resolved caller, so
 // they can be exercised directly without a database. Routes use authorize(), not this.
 module.exports = {
-  authorize, scopeToCaller, declarePolicy,
+  authorize, scopeToCaller, scopeProblem, declarePolicy,
   POLICIES, POLICY_NAMES, DECLARATION_NAMES
 };

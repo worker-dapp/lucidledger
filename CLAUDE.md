@@ -118,6 +118,16 @@ const caller = await resolveEmployer(req);   // keyed on req.authSubject, set by
   That pattern reads like a check but consults nothing the caller cannot control.
 - For list endpoints, **derive** the filter from the caller; never accept `?employer_id=`.
 
+**Every route declares who may use it (#153).** Put `authorize('<policy>', ...)` on the route, or
+`declarePolicy('<kind>')` where there is no single record to check, after `verifyToken` (or
+`kioskAuth`) and before the handler. `verifyAdmin` counts as a declaration. The policies are
+described in `server/middleware/authorize.js`.
+- `assertRoutesDeclared()` (`server/utils/routePolicies.js`) checks the real app: the server refuses
+  to start, and `npm test` fails in CI, if a route has no rule or no login check before it.
+- `authorize()` enforces its rule and loads the record as `req.resource`; use that, don't refetch by
+  an id from the request. `declarePolicy()` is only a label, so the handler must do what it says.
+- The check can't see a handler mounted with `app.use('/path', fn)`. Use `router.get()` and so on.
+
 **Startup invariant:** `verifyCriticalInvariants()` in `server.js` asserts `auth_subject` is
 `NOT NULL` after migrations and refuses to start otherwise. The migration runner catches and
 logs per-file errors and continues, so a failed migration alone does not stop the server —
@@ -234,7 +244,8 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - Routes: `server/routes/` (mount controllers, apply verifyToken middleware)
 - All routes prefixed with `/api` and protected by auth middleware
 
-**API Route Prefixes** (from `server.js`):
+**API Route Prefixes** (from `server/app.js`, which sets up the app; `server.js` runs migrations and
+checks, then starts it):
 ```
 /api/employees              → employeeRoutes
 /api/employers              → employerRoutes
