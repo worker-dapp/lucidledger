@@ -109,8 +109,12 @@ app.use(cors({
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
+const { verifyToken } = require('./middleware/authMiddleware');
+const { declarePolicy } = require('./middleware/authorize');
+const healthCheck = () => declarePolicy('public', { reason: 'uptime checks; returns nothing private' });
+
 // Health check endpoint
-app.get('/health', (req, res) => {
+app.get('/health', healthCheck(), (req, res) => {
   res.status(200).json({
     success: true,
     message: 'Server is running',
@@ -119,7 +123,7 @@ app.get('/health', (req, res) => {
 });
 
 // API health check endpoint
-app.get('/api/health', (req, res) => {
+app.get('/api/health', healthCheck(), (req, res) => {
   res.status(200).json({
     success: true,
     message: 'API is running',
@@ -129,9 +133,10 @@ app.get('/api/health', (req, res) => {
 });
 
 // Combined profile-status endpoint — replaces 3 sequential login lookups with 1 parallel call
-const { verifyToken } = require('./middleware/authMiddleware');
 const { LOOKUP_FAILED } = require('./utils/verifiedContact');
-app.get('/api/profile-status', verifyToken, async (req, res) => {
+app.get('/api/profile-status', verifyToken,
+  declarePolicy('handlerEnforced', { reason: 'returns only the caller\'s own role and profile, resolved by auth subject' }),
+  async (req, res) => {
   // Resolve every role through the same resolvers authorization uses, so login routing
   // and authorization can never disagree about who the caller is. Mediator and recruiter
   // come back as the caller's own profile fields only; they used to be found here by an

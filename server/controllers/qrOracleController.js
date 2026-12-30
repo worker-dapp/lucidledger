@@ -359,12 +359,7 @@ class QrOracleController {
   static async regenerateKioskToken(req, res) {
     try {
       const employer = req.employer;
-      const kiosk = await KioskDevice.findOne({
-        where: { id: req.params.id, employer_id: employer.id }
-      });
-      if (!kiosk) {
-        return res.status(404).json({ success: false, message: 'Kiosk not found' });
-      }
+      const kiosk = req.resource; // the guard proved it is this employer's
 
       const rawToken = crypto.randomBytes(32).toString('hex');
       const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
@@ -404,13 +399,7 @@ class QrOracleController {
   // ---------------------------------------------------------------------------
   static async suspendKiosk(req, res) {
     try {
-      const employer = req.employer;
-      const kiosk = await KioskDevice.findOne({
-        where: { id: req.params.id, employer_id: employer.id }
-      });
-      if (!kiosk) {
-        return res.status(404).json({ success: false, message: 'Kiosk not found' });
-      }
+      const kiosk = req.resource; // the guard proved it is this employer's
       await kiosk.update({ status: 'suspended' });
       return res.status(200).json({ success: true, message: 'Kiosk suspended' });
     } catch (error) {
@@ -427,12 +416,7 @@ class QrOracleController {
   static async deleteKiosk(req, res) {
     try {
       const employer = req.employer;
-      const kiosk = await KioskDevice.findOne({
-        where: { id: req.params.id, employer_id: employer.id }
-      });
-      if (!kiosk) {
-        return res.status(404).json({ success: false, message: 'Kiosk not found' });
-      }
+      const kiosk = req.resource; // the guard proved it is this employer's
 
       if (kiosk.status !== 'suspended') {
         return res.status(400).json({ success: false, message: 'Kiosk must be suspended before deletion' });

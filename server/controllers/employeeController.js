@@ -1,5 +1,5 @@
 const { Employee } = require('../models');
-const { resolveEmployee, resolveRole } = require('../services/identityService');
+const { resolveRole } = require('../services/identityService');
 
 const { pickAllowedFields } = require('../utils/fields');
 const { roleProblem, heldRoleFromError } = require('../utils/oneRole');
@@ -63,16 +63,8 @@ class EmployeeController {
   // Update employee
   static async updateEmployee(req, res) {
     try {
+      // The guard proved this is the caller's own profile.
       const { id } = req.params;
-
-      // Authorize off the verified identity.
-      const callingEmployee = await resolveEmployee(req);
-      if (!callingEmployee || String(callingEmployee.id) !== String(id)) {
-        return res.status(403).json({
-          success: false,
-          message: 'You do not have permission to update this employee profile'
-        });
-      }
 
       const updates = {
         ...pickAllowedFields(req.body, ALLOWED_UPDATE_FIELDS),

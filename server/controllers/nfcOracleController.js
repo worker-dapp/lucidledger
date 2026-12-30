@@ -98,12 +98,7 @@ class NfcOracleController {
   static async assignBadge(req, res) {
     try {
       const employer = req.employer;
-      const badge = await NfcBadge.findOne({
-        where: { id: req.params.id, employer_id: employer.id }
-      });
-      if (!badge) {
-        return res.status(404).json({ success: false, message: 'Badge not found' });
-      }
+      const badge = req.resource; // the guard proved it is this employer's
 
       const { employee_id, label } = req.body;
 
@@ -154,12 +149,7 @@ class NfcOracleController {
   static async suspendBadge(req, res) {
     try {
       const employer = req.employer;
-      const badge = await NfcBadge.findOne({
-        where: { id: req.params.id, employer_id: employer.id }
-      });
-      if (!badge) {
-        return res.status(404).json({ success: false, message: 'Badge not found' });
-      }
+      const badge = req.resource; // the guard proved it is this employer's
 
       const { status } = req.body; // allow 'suspended' or 'lost'
       const newStatus = status === 'lost' ? 'lost' : 'suspended';
@@ -190,13 +180,7 @@ class NfcOracleController {
   // ---------------------------------------------------------------------------
   static async deleteBadge(req, res) {
     try {
-      const employer = req.employer;
-      const badge = await NfcBadge.findOne({
-        where: { id: req.params.id, employer_id: employer.id }
-      });
-      if (!badge) {
-        return res.status(404).json({ success: false, message: 'Badge not found' });
-      }
+      const badge = req.resource; // the guard proved it is this employer's
       await badge.destroy();
       return res.status(200).json({ success: true, message: 'Badge deleted' });
     } catch (error) {

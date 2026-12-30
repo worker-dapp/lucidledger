@@ -1,5 +1,5 @@
 const { Employer } = require('../models');
-const { resolveEmployer, resolveRole } = require('../services/identityService');
+const { resolveRole } = require('../services/identityService');
 
 const { pickAllowedFields } = require('../utils/fields');
 const { roleProblem, heldRoleFromError } = require('../utils/oneRole');
@@ -64,6 +64,7 @@ class EmployerController {
   // Update employer
   static async updateEmployer(req, res) {
     try {
+      // The guard proved this is the caller's own profile.
       const { id } = req.params;
 
       // First fetch the current employer to check status
@@ -72,15 +73,6 @@ class EmployerController {
         return res.status(404).json({
           success: false,
           message: 'Employer not found'
-        });
-      }
-
-      // Authorize off the verified identity.
-      const callingEmployer = await resolveEmployer(req);
-      if (!callingEmployer || String(callingEmployer.id) !== String(id)) {
-        return res.status(403).json({
-          success: false,
-          message: 'You do not have permission to update this employer profile'
         });
       }
 

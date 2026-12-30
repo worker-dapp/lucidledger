@@ -2,6 +2,7 @@ const { DeployedContract, JobPosting, Employee, Employer, Mediator, PaymentTrans
 const { Op } = require('sequelize');
 const { logAction } = require('./auditLogController');
 const { resolveEmployee, resolveEmployer, resolveMediator, isAdminRequest } = require('../services/identityService');
+const { scopeToCaller, scopeProblem } = require('../middleware/authorize');
 const { toPublicPosting } = require('../utils/publicPosting');
 const { contractProblem, mediatorProblem } = require('../utils/applicationRules');
 
@@ -13,10 +14,10 @@ const PARTY_EMPLOYEE_FIELDS = ['id', 'first_name', 'last_name', 'email', 'wallet
 const PARTY_EMPLOYER_FIELDS = ['id', 'company_name', 'wallet_address'];
 const MEDIATOR_FIELDS = ['id', 'first_name', 'last_name', 'email', 'wallet_address'];
 
-// A contract as its worker sees it. The worker is a party to the contract but not to
+// A contract as its worker or mediator sees it. They are on the contract but not party to
 // the employer's agreement with its recruiter, so the posting goes out in its public
 // shape and the recruiter fee payments are left off (#164).
-const workerView = (contract) => {
+const withoutRecruiterFees = (contract) => {
   const { recruiterFeePayments, ...rest } = contract.toJSON();
   return { ...rest, jobPosting: toPublicPosting(contract.jobPosting) };
 };
@@ -105,36 +106,22 @@ class DeployedContractController {
       const {
         job_posting_id,
         employee_id,
-        employer_id,
         contract_address,
-        payment_amount,
-        ...payload
+        payment_amount
       } = req.body;
+      // The contract's employer is the caller, never one named in the body.
+      const employer_id = req.employer.id;
 
-      if (!job_posting_id || !employee_id || !employer_id || !contract_address || payment_amount === undefined) {
+      if (!job_posting_id || !employee_id || !contract_address || payment_amount === undefined) {
         return res.status(400).json({
           success: false,
-          message: 'job_posting_id, employee_id, employer_id, contract_address, and payment_amount are required'
+          message: 'job_posting_id, employee_id, contract_address, and payment_amount are required'
         });
-      }
-
-      // Authorize off the verified identity.
-      const isAdmin = isAdminRequest(req);
-
-      if (!isAdmin) {
-        const employer = await resolveEmployer(req);
-        if (!employer || String(employer.id) !== String(employer_id)) {
-          return res.status(403).json({
-            success: false,
-            message: 'You do not have permission to create contracts for this employer'
-          });
-        }
       }
 
       const allowedCreateFields = [
         'job_posting_id',
         'employee_id',
-        'employer_id',
         'contract_address',
         'payment_amount',
         'payment_currency',
@@ -154,20 +141,18 @@ class DeployedContractController {
         'total_paid'
       ];
 
-      const createPayload = pickAllowedFields({ ...req.body, ...payload }, allowedCreateFields);
-      if (!isAdmin) {
-        if (createPayload.status && createPayload.status !== 'active') {
-          return res.status(403).json({
-            success: false,
-            message: 'Only admin can set non-active status on creation'
-          });
-        }
-        if (createPayload.verification_status && createPayload.verification_status !== 'pending') {
-          return res.status(403).json({
-            success: false,
-            message: 'Only admin can set non-pending verification status on creation'
-          });
-        }
+      const createPayload = { ...pickAllowedFields(req.body, allowedCreateFields), employer_id };
+      if (createPayload.status && createPayload.status !== 'active') {
+        return res.status(403).json({
+          success: false,
+          message: 'A new contract starts as active'
+        });
+      }
+      if (createPayload.verification_status && createPayload.verification_status !== 'pending') {
+        return res.status(403).json({
+          success: false,
+          message: 'A new contract starts with its verification pending'
+        });
       }
 
       // Copy the snapshot captured at signing time from job_applications.
@@ -245,36 +230,24 @@ class DeployedContractController {
   // Get deployed contracts for an employer (optionally filtered by status)
   static async getDeployedContractsByEmployer(req, res) {
     try {
-      const { employer_id, status } = req.query;
+      const { status } = req.query;
 
-      const isAdmin = isAdminRequest(req);
-      let effectiveEmployerId = employer_id;
-
-      if (!isAdmin) {
-        const employer = await resolveEmployer(req);
-        if (!employer) {
-          return res.status(403).json({
-            success: false,
-            message: 'Employer account not found. Please ensure your wallet is connected.'
-          });
-        }
-        effectiveEmployerId = String(employer.id);
-        if (employer_id && String(employer_id) !== String(employer.id)) {
-          return res.status(403).json({
-            success: false,
-            message: 'You do not have permission to access these contracts'
-          });
-        }
+      const scope = await scopeToCaller(req);
+      if (!scope) {
+        const problem = scopeProblem(req, 'Employer profile not found');
+        return res.status(problem.status).json({ success: false, message: problem.message });
       }
 
-      if (!effectiveEmployerId) {
+      // An admin has no contracts of their own, so they say whose they want.
+      const employerId = scope.employer_id ?? req.query.employer_id;
+      if (!employerId) {
         return res.status(400).json({
           success: false,
           message: 'employer_id is required'
         });
       }
 
-      const whereClause = { employer_id: effectiveEmployerId };
+      const whereClause = { employer_id: employerId };
       if (status && status !== 'all') {
         // "terminated" filter includes both terminated and refunded statuses
         if (status === 'terminated') {
@@ -316,30 +289,10 @@ class DeployedContractController {
   // Get deployed contracts for an employee (optionally filtered by status)
   static async getDeployedContractsByEmployee(req, res) {
     try {
-      const { employee_id } = req.params;
+      const { employee_id } = req.params; // the guard proved it is the caller's own, or an admin asked
       const { status } = req.query;
 
-      const isAdmin = isAdminRequest(req);
-      let effectiveEmployeeId = employee_id;
-
-      if (!isAdmin) {
-        const employee = await resolveEmployee(req);
-        if (!employee) {
-          return res.status(403).json({
-            success: false,
-            message: 'Employee account not found. Please ensure your wallet is connected.'
-          });
-        }
-        effectiveEmployeeId = String(employee.id);
-        if (employee_id && String(employee_id) !== String(employee.id)) {
-          return res.status(403).json({
-            success: false,
-            message: 'You do not have permission to access these contracts'
-          });
-        }
-      }
-
-      const whereClause = { employee_id: effectiveEmployeeId };
+      const whereClause = { employee_id };
       if (status && status !== 'all') {
         // "terminated" filter includes both terminated and refunded statuses
         if (status === 'terminated') {
@@ -361,7 +314,7 @@ class DeployedContractController {
 
       res.status(200).json({
         success: true,
-        data: deployedContracts.map(workerView),
+        data: deployedContracts.map(withoutRecruiterFees),
         count: deployedContracts.length
       });
     } catch (error) {
@@ -375,11 +328,10 @@ class DeployedContractController {
   }
 
   // Get a single deployed contract by ID
+  // The guard proved the caller is its employer, worker or assigned mediator, or an admin.
   static async getDeployedContractById(req, res) {
     try {
-      const { id } = req.params;
-
-      const deployedContract = await DeployedContract.findByPk(id, {
+      const deployedContract = await req.resource.reload({
         include: [
           { model: JobPosting, as: 'jobPosting' },
           { model: Employee, as: 'employee', attributes: PARTY_EMPLOYEE_FIELDS },
@@ -392,32 +344,14 @@ class DeployedContractController {
         ]
       });
 
-      if (!deployedContract) {
-        return res.status(404).json({
-          success: false,
-          message: 'Deployed contract not found'
-        });
-      }
-
-      // Authorize off the verified identity: resolve the caller's own employer/
-      // employee record and compare by id against the contract's parties.
-      const isAdmin = isAdminRequest(req);
-      const [callerEmployer, callerEmployee] = await Promise.all([resolveEmployer(req), resolveEmployee(req)]);
-      const isEmployerParty = callerEmployer && String(deployedContract.employer_id) === String(callerEmployer.id);
-      const isEmployeeParty = callerEmployee && String(deployedContract.employee_id) === String(callerEmployee.id);
-
-      if (!isAdmin && !isEmployerParty && !isEmployeeParty) {
-        return res.status(403).json({
-          success: false,
-          message: 'You do not have permission to access this contract'
-        });
-      }
-
-      // The employer (and an admin) see the contract whole; the worker does not see
-      // what the employer pays its recruiter.
+      // The employer (and an admin) see the contract whole. The worker and the mediator do not
+      // see what the employer pays its recruiter.
+      const callerEmployer = await resolveEmployer(req);
+      const isEmployer = !!callerEmployer && String(deployedContract.employer_id) === String(callerEmployer.id);
+      const seesAll = isEmployer || isAdminRequest(req);
       res.status(200).json({
         success: true,
-        data: (isAdmin || isEmployerParty) ? deployedContract : workerView(deployedContract)
+        data: seesAll ? deployedContract : withoutRecruiterFees(deployedContract)
       });
     } catch (error) {
       console.error('Error fetching deployed contract:', error);
@@ -437,7 +371,6 @@ class DeployedContractController {
   // Authorization: Admin, employer, employee, or assigned mediator (with role-based status restrictions)
   static async updateDeployedContractStatus(req, res) {
     try {
-      const { id } = req.params;
       const { status } = req.body;
 
       if (!status) {
@@ -448,23 +381,15 @@ class DeployedContractController {
       }
 
       // Fetch contract with related employee and employer records
-      const deployedContract = await DeployedContract.findByPk(id, {
+      const deployedContract = await req.resource.reload({
         include: [
           { model: Employee, as: 'employee', attributes: PARTY_EMPLOYEE_FIELDS },
           { model: Employer, as: 'employer', attributes: PARTY_EMPLOYER_FIELDS }
         ]
       });
 
-      if (!deployedContract) {
-        return res.status(404).json({
-          success: false,
-          message: 'Deployed contract not found'
-        });
-      }
-
-      // Authorize off the verified identity: resolve the caller's own records
-      // (all by auth_subject) and compare by
-      // id against the contract's parties.
+      // The guard proved the caller is on this contract. Which side they are on decides what
+      // they may set.
       const isAdmin = isAdminRequest(req);
       const [callerEmployer, callerEmployee, callerMediator] = await Promise.all([
         resolveEmployer(req),
@@ -474,13 +399,6 @@ class DeployedContractController {
       const isEmployer = callerEmployer && String(deployedContract.employer_id) === String(callerEmployer.id);
       const isEmployee = callerEmployee && String(deployedContract.employee_id) === String(callerEmployee.id);
       const isMediator = callerMediator && deployedContract.mediator_id && String(deployedContract.mediator_id) === String(callerMediator.id);
-
-      if (!isAdmin && !isEmployer && !isEmployee && !isMediator) {
-        return res.status(403).json({
-          success: false,
-          message: 'You do not have permission to modify this contract'
-        });
-      }
 
       // Validate status transitions based on role
       // Admin: can update to any status
@@ -496,6 +414,10 @@ class DeployedContractController {
       const isResolving = !isAdmin && isMediator && !isEmployer && !isEmployee;
 
       if (!isAdmin) {
+        if (!isEmployer && !isEmployee && !isMediator) {
+          // Their role changed after the guard ran, such as a mediator just deactivated.
+          return res.status(403).json({ success: false, message: 'Forbidden' });
+        }
         if (isResolving) {
           if (!mediatorAllowedStatuses.includes(status)) {
             return res.status(403).json({
@@ -583,18 +505,7 @@ class DeployedContractController {
   // Get disputed contracts assigned to a specific mediator
   static async getDisputedContractsByMediator(req, res) {
     try {
-      const { mediatorId } = req.params;
-
-      // Authorize off the verified identity: match the mediator by auth_subject.
-      if (!isAdminRequest(req)) {
-        const mediator = await resolveMediator(req);
-        if (!mediator || String(mediator.id) !== String(mediatorId)) {
-          return res.status(403).json({
-            success: false,
-            message: 'Access denied for this mediator'
-          });
-        }
-      }
+      const { mediatorId } = req.params; // the guard proved it is the caller's own, or an admin asked
 
       const contracts = await DeployedContract.findAll({
         where: {
@@ -770,7 +681,8 @@ class DeployedContractController {
   }
 
   // Complete contract and record payment atomically
-  // This ensures both the contract status update and payment record are created together
+  // This ensures both the contract status update and payment record are created together.
+  // The guard proved the caller is the contract's employer, or an admin.
   static async completeContractWithPayment(req, res) {
     const transaction = await sequelize.transaction();
 
@@ -800,22 +712,6 @@ class DeployedContractController {
         return res.status(404).json({
           success: false,
           message: 'Deployed contract not found'
-        });
-      }
-
-      // Authorize off the verified identity. Pass the open transaction: without it this
-      // lookup takes a SECOND pool connection while the transaction holds the first, so
-      // N concurrent completions need 2N connections against a pool of 10 — they deadlock
-      // and stall until the 30s acquire timeout.
-      const isAdmin = isAdminRequest(req);
-      const callerEmployer = await resolveEmployer(req, { transaction });
-      const isEmployer = callerEmployer && String(deployedContract.employer_id) === String(callerEmployer.id);
-
-      if (!isAdmin && !isEmployer) {
-        await transaction.rollback();
-        return res.status(403).json({
-          success: false,
-          message: 'Only the employer or admin can complete a contract'
         });
       }
 

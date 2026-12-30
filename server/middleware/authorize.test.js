@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const {
-  authorize, scopeToCaller, declarePolicy,
+  authorize, scopeToCaller, scopeProblem, declarePolicy,
   POLICIES, POLICY_NAMES, DECLARATION_NAMES
 } = require('./authorize');
 
@@ -847,4 +847,35 @@ test('contractParty does not read party columns off the child record', async () 
   assert.strictEqual(
     await check('contractParty', { record: dispute, parent: contract, roles: makeRoles({ employer: { id: 43 } }) }),
     false, 'the child record must be ignored once a parent is loaded');
+});
+
+// --- self: roles, and admins -------------------------------------------------------
+
+test('self compares the id in the route with the named role\'s own row', async () => {
+  const roles = makeRoles({ mediator: { id: 7 } });
+  const req = makeReq({ params: { mediatorId: '7' } });
+
+  assert.strictEqual(await check('self', { req, roles, paramName: 'mediatorId', as: 'mediator' }), true);
+  assert.strictEqual(await check('self', { req, roles, paramName: 'mediatorId', as: 'employee' }), false);
+  assert.strictEqual(await check('self', {
+    req: makeReq({ params: { mediatorId: '8' } }), roles, paramName: 'mediatorId', as: 'mediator'
+  }), false);
+});
+
+test('self with an unknown role throws when the route file loads', () => {
+  assert.throws(() => authorize('self', { as: 'employeer' }), /as must be one of/);
+});
+
+// --- a failed login lookup is not "access denied" (#191) ----------------------------
+
+test('an admin-only guard answers 503 when the login could not be checked', async () => {
+  const req = makeReq();
+  req.contactLookupFailed = true;
+  assert.strictEqual((await run(authorize('admin'), req)).outcome, 503);
+  assert.strictEqual((await run(authorize('admin', { allowAdmin: false }), req)).outcome, 503);
+});
+
+test('a list with no scope answers 503 when the login could not be checked, else 403', () => {
+  assert.strictEqual(scopeProblem({ contactLookupFailed: true }, 'No profile').status, 503);
+  assert.deepStrictEqual(scopeProblem({}, 'No profile'), { status: 403, message: 'No profile' });
 });

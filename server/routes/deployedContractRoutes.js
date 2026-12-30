@@ -1,18 +1,43 @@
 const express = require('express');
 const DeployedContractController = require('../controllers/deployedContractController');
+const { DeployedContract } = require('../models');
 const { verifyToken, verifyAdmin, requireApprovedEmployer } = require('../middleware/authMiddleware');
+const { authorize, declarePolicy } = require('../middleware/authorize');
 
 const router = express.Router();
 
-// Deployed contract routes
-router.get('/employee/:employee_id', verifyToken, DeployedContractController.getDeployedContractsByEmployee);
+// A worker's or mediator's own contracts. The id in the address must be the caller's.
+router.get('/employee/:employee_id', verifyToken,
+  authorize('self', { as: 'employee', paramName: 'employee_id' }),
+  DeployedContractController.getDeployedContractsByEmployee);
+router.get('/mediator/:mediatorId/disputed', verifyToken,
+  authorize('self', { as: 'mediator', paramName: 'mediatorId' }),
+  DeployedContractController.getDisputedContractsByMediator);
+
 router.get('/disputed', verifyToken, verifyAdmin, DeployedContractController.getDisputedContractsForAdmin);
-router.get('/mediator/:mediatorId/disputed', verifyToken, DeployedContractController.getDisputedContractsByMediator);
-router.get('/', verifyToken, DeployedContractController.getDeployedContractsByEmployer);
-router.post('/', verifyToken, requireApprovedEmployer, DeployedContractController.createDeployedContract);
+
+// An employer's own contracts. An admin names the employer.
+router.get('/', verifyToken, declarePolicy('scopedList'),
+  DeployedContractController.getDeployedContractsByEmployer);
+
+// The handler assigns employer_id from the verified caller; the body cannot name an owner.
+router.post('/', verifyToken, requireApprovedEmployer, declarePolicy('ownerFromCaller'),
+  DeployedContractController.createDeployedContract);
+
 router.patch('/:id/mediator', verifyToken, verifyAdmin, DeployedContractController.assignMediatorToDeployedContract);
-router.patch('/:id/status', verifyToken, DeployedContractController.updateDeployedContractStatus);
-router.post('/:id/complete-with-payment', verifyToken, DeployedContractController.completeContractWithPayment);
-router.get('/:id', verifyToken, DeployedContractController.getDeployedContractById);
+
+// The guard admits any party to the contract; the handler decides which statuses each may set.
+router.patch('/:id/status', verifyToken,
+  authorize('contractParty', { model: DeployedContract }),
+  DeployedContractController.updateDeployedContractStatus);
+
+// Paying is the employer's act alone, so this asks who owns the contract, not who is party to it.
+router.post('/:id/complete-with-payment', verifyToken,
+  authorize('ownedByEmployer', { model: DeployedContract }),
+  DeployedContractController.completeContractWithPayment);
+
+router.get('/:id', verifyToken,
+  authorize('contractParty', { model: DeployedContract }),
+  DeployedContractController.getDeployedContractById);
 
 module.exports = router;

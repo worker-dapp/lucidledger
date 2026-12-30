@@ -17,7 +17,8 @@ router.get('/fee-payments/recruiter', verifyToken, declarePolicy('scopedList'),
   RecruiterController.getRecruiterFeePayments);
 router.get('/assigned-jobs', verifyToken, declarePolicy('scopedList'),
   RecruiterController.getAssignedJobs);
-router.post('/fee-payments', verifyToken, RecruiterController.createFeePayment);
+router.post('/fee-payments', verifyToken, declarePolicy('ownerFromCaller'),
+  RecruiterController.createFeePayment);
 
 // Directory (approved employers, for assigning a recruiter) and self-signup
 router.get('/', verifyToken, requireApprovedEmployer,

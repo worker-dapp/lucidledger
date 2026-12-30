@@ -1,6 +1,6 @@
 const { AuditLog, OracleVerification } = require('../models');
 const { Op } = require('sequelize');
-const { scopeToCaller } = require('../middleware/authorize');
+const { scopeToCaller, scopeProblem } = require('../middleware/authorize');
 
 // ---------------------------------------------------------------------------
 // logAction — internal helper called by other controllers after key actions.
@@ -59,7 +59,8 @@ const getAuditLog = async (req, res) => {
     // omitting it returned the audit log of every employer on the platform.
     const scope = await scopeToCaller(req);
     if (!scope) {
-      return res.status(403).json({ error: 'Employer profile not found' });
+      const problem = scopeProblem(req, 'Employer profile not found');
+      return res.status(problem.status).json({ error: problem.message });
     }
 
     const where = {};
