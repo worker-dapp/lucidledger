@@ -287,7 +287,7 @@ const authorize = (policy, {
     }
   };
 
-  // PR C's deny-by-default assertion walks the live router stack — it cannot grep source,
+  // The deny-by-default check (utils/routePolicies.js) walks the live router stack — it cannot grep source,
   // because a router-level `router.use(verifyToken)` is invisible on the route lines (see
   // notes/authorization-primer-and-route-inventory.md §2.2). A stack walk sees only an
   // anonymous closure, so the declared policy is attached as metadata for it to read, and
@@ -304,7 +304,7 @@ const authorize = (policy, {
   return guard;
 };
 
-// Declarations for routes that no guard can cover. PR C's assertion accepts a route whose
+// Declarations for routes that no guard can cover. The route check accepts a route whose
 // stack carries a .policy from either source; .enforced distinguishes them.
 //
 // Where to read it: Express wraps each handler in a Layer, and a Layer copies only the
@@ -313,7 +313,7 @@ const authorize = (policy, {
 //     route.stack.map((layer) => layer.handle.policy)     // not layer.policy
 //
 // layer.policy is always undefined, which looks exactly like an unannotated route. Cost an
-// hour once; noted so PR C does not pay it again.
+// hour once.
 const DECLARATIONS = {
   // The handler calls scopeToCaller() and discards client filters. A list route cannot be
   // guarded: there is no record to load, and the scoping has to happen where the query is
@@ -350,7 +350,7 @@ const DECLARATION_NAMES = Object.keys(DECLARATIONS);
  *     ContractTemplateController.getTemplatesByEmployer);
  *
  * Calls next() and nothing else. Its only purpose is to be visible to the startup
- * assertion in PR C, which walks the live router stack — it cannot grep source, because a
+ * check in utils/routePolicies.js, which walks the live router stack — it cannot grep source, because a
  * router-level `router.use(verifyToken)` is invisible on the route lines.
  *
  * This is a promise the route makes about its handler, and unlike authorize() nothing
