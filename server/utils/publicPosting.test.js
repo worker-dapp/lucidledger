@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
+const { termsVersion } = require('./offerMessage');
 const { PUBLIC_POSTING_FIELDS, toPublicPosting, publicPostingColumns } = require('./publicPosting');
 
 const row = {
@@ -54,4 +55,17 @@ test('the SQL select list names columns and never selects the fee', () => {
   assert.strictEqual(sql.includes('recruiter_fee'), false);
   assert.match(sql, /jp\.title/);
   assert.match(sql, /\(jp\.recruiter_id IS NOT NULL\) AS has_recruiter/);
+});
+
+test('the public terms say whether there is a recruiter, never which one or the fee', () => {
+  const withRecruiter = toPublicPosting(row).terms;
+  assert.notStrictEqual(withRecruiter.recruiterFees, toPublicPosting({ ...row, recruiter_id: null }).terms.recruiterFees);
+  assert.deepStrictEqual(withRecruiter, toPublicPosting({ ...row, recruiter_id: 999, recruiter_fee_amount: '123.45' }).terms);
+});
+
+test('the terms version matches the full row, from a model or a public query row', () => {
+  const { recruiter_id, recruiter_fee_amount, recruiter_fee_currency, ...rest } = row;
+  assert.strictEqual(toPublicPosting(row).terms_version, termsVersion(row));
+  assert.strictEqual(toPublicPosting({ ...rest, has_recruiter: true }).terms_version, termsVersion(row));
+  assert.strictEqual(toPublicPosting({ ...rest, has_recruiter: false }).terms_version, termsVersion({ ...row, recruiter_id: null }));
 });

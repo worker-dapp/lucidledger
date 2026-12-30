@@ -9,6 +9,7 @@ import apiService from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import { raiseDispute, ContractState } from "../contracts/workContractInteractions";
 import { TxSteps, parseAAError } from "../contracts/aaClient";
+import { formatDay } from "../utils/dates";
 import QrClockModal from "./QrClockModal";
 
 const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.blockscout.com";
@@ -749,7 +750,7 @@ const JobTrackerInner = () => {
                               {selectedContract.contract_snapshot.application_deadline && (
                                 <div>
                                   <p className="text-xs font-semibold text-gray-500 mb-1">Application Deadline (at signing)</p>
-                                  <p className="text-sm text-gray-700">{formatDate(selectedContract.contract_snapshot.application_deadline)}</p>
+                                  <p className="text-sm text-gray-700">{formatDay(selectedContract.contract_snapshot.application_deadline, { year: "numeric", month: "long", day: "numeric" })}</p>
                                 </div>
                               )}
                               <p className="text-xs text-gray-400 pt-1">
@@ -922,7 +923,7 @@ const JobTrackerInner = () => {
                               {selectedContract.contract_snapshot.application_deadline && (
                                 <div>
                                   <p className="text-xs font-semibold text-gray-500 mb-1">Application Deadline (at signing)</p>
-                                  <p className="text-sm text-gray-700">{formatDate(selectedContract.contract_snapshot.application_deadline)}</p>
+                                  <p className="text-sm text-gray-700">{formatDay(selectedContract.contract_snapshot.application_deadline, { year: "numeric", month: "long", day: "numeric" })}</p>
                                 </div>
                               )}
                               <p className="text-xs text-gray-400 pt-1">

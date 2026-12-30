@@ -1,3 +1,5 @@
+const { offerTerms, termsVersion } = require('./offerMessage');
+
 // -----------------------------------------------------------------------------
 // What a job posting looks like to someone who does not own it.
 //
@@ -38,7 +40,11 @@ const toPublicPosting = (posting) => {
   for (const field of PUBLIC_POSTING_FIELDS) {
     if (field in row) out[field] = row[field];
   }
-  out.has_recruiter = row.recruiter_id != null;
+  // Rows from publicPostingColumns say has_recruiter in place of the recruiter.
+  out.has_recruiter = row.has_recruiter ?? row.recruiter_id != null;
+  const job = { ...out, recruiter_id: out.has_recruiter || null };
+  out.terms = offerTerms(job); // lets a page show what changed since it was opened
+  out.terms_version = termsVersion(job);
   return out;
 };
 

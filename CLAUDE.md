@@ -181,7 +181,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 040)
+- SQL files in `server/migrations/` (001 through 041)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -319,11 +319,17 @@ forms do not offer a choice.
 
 4. **Application Flow**:
    - Save → `saved_jobs` record (can unsave)
-   - Apply → `job_applications` record, removes from saved_jobs
+   - Apply → `job_applications` record, removes from saved_jobs. The page sends back the
+     `terms_version` it showed; if the job has changed, the server refuses and the page shows how
+   - A rejected worker can't apply to the same listing again (`reapplyProblem`); a repost is a new one
    - Employer reviews → accepts/rejects application
    - Worker signs the offer: the server builds the message from the current terms
      (`utils/offerMessage.js`), checks the signature against the login's own wallets in Privy, and
      keeps message + signature in `signed_offers`, which the database never lets change (#194)
+   - The terms are saved when the worker applies. If they differ at signing, the worker sees what
+     changed and must confirm it; the server refuses the signature otherwise (#202)
+   - While a signed offer waits for its contract, the job's terms, recruiter and fee can't change.
+     Write them only through `changeJob()` in `jobPostingController.js`
 
 5. **Contract Deployment** (AwaitingDeploymentTab):
    - Accepted applications appear for contract deployment

@@ -35,6 +35,44 @@ const NO_RECRUITER = 'No recruiter is involved in this job.';
 
 const text = (value) => (value == null ? '' : String(value));
 
+// A job's terms as they appear in the offer. Also saved when a worker applies.
+const offerTerms = (job) => ({
+  company: text(job.company_name),
+  jobTitle: text(job.title),
+  pay: `${text(job.salary)} ${text(job.currency)} / ${text(job.pay_frequency)}`,
+  additionalCompensation: text(job.additional_compensation),
+  benefits: text(job.employee_benefits),
+  jobType: text(job.job_type),
+  locationType: text(job.location_type),
+  location: text(job.location),
+  responsibilities: text(job.responsibilities),
+  skills: text(job.skills),
+  description: text(job.description),
+  workVerification: text(job.selected_oracles),
+  recruiterFees: job.recruiter_id != null ? NO_RECRUITER_FEES : NO_RECRUITER
+});
+
+// Short id of a job's terms. Pages get it with the job and send it back when the worker applies,
+// so the server knows which terms they were looking at.
+const termsVersion = (job) => ethers.id(JSON.stringify(offerTerms(job)));
+
+// What differs between two sets of terms, as [{ field, before, after }]. `before` is null for
+// applications made before terms were saved, which have nothing to compare with.
+const changedTerms = (before, after) => (before
+  ? Object.keys(after)
+    .filter((field) => before[field] !== after[field])
+    .map((field) => ({ field, before: before[field] ?? '', after: after[field] }))
+  : []);
+
+// Why the worker may not apply yet, or null: the page they applied from showed other terms.
+const appliedTermsProblem = ({ job, version }) => (version !== termsVersion(job)
+  ? {
+    status: 409,
+    code: 'TERMS_CHANGED',
+    message: 'This job has changed since you opened the page. Please review it, then apply if you still want it.'
+  }
+  : null);
+
 // Typed data (EIP-712) in the form wallets sign. The offer date is part of it, so a
 // signature cannot be reused for a later offer on the same application.
 const offerMessage = ({ application, job, worker }) => ({
@@ -54,19 +92,7 @@ const offerMessage = ({ application, job, worker }) => ({
     jobPostingId: String(job.id),
     offerSentAt: application.offer_sent_at ? new Date(application.offer_sent_at).toISOString() : '',
     worker,
-    company: text(job.company_name),
-    jobTitle: text(job.title),
-    pay: `${text(job.salary)} ${text(job.currency)} / ${text(job.pay_frequency)}`,
-    additionalCompensation: text(job.additional_compensation),
-    benefits: text(job.employee_benefits),
-    jobType: text(job.job_type),
-    locationType: text(job.location_type),
-    location: text(job.location),
-    responsibilities: text(job.responsibilities),
-    skills: text(job.skills),
-    description: text(job.description),
-    workVerification: text(job.selected_oracles),
-    recruiterFees: job.recruiter_id != null ? NO_RECRUITER_FEES : NO_RECRUITER
+    ...offerTerms(job)
   }
 });
 
@@ -105,4 +131,16 @@ const signatureProblem = ({ offer, version, signature, wallets = [] }) => {
   return null;
 };
 
-module.exports = { offerMessage, offerVersion, offerSigner, signatureProblem };
+// Why the worker may not sign yet, or null: the terms changed since they applied and they have
+// not confirmed it. signatureProblem has already tied the request to these exact terms.
+const changesProblem = ({ changes, confirmed }) => (changes.length > 0 && confirmed !== true
+  ? {
+    status: 409,
+    code: 'CHANGES_NOT_CONFIRMED',
+    message: 'The terms have changed since you applied. Please review the changes and confirm them before signing.'
+  }
+  : null);
+
+module.exports = {
+  offerTerms, termsVersion, changedTerms, appliedTermsProblem, offerMessage, offerVersion, offerSigner, signatureProblem, changesProblem
+};

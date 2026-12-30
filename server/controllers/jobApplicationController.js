@@ -5,9 +5,11 @@ const { logAction } = require('./auditLogController');
 const { scopeToCaller } = require('../middleware/authorize');
 const { resolveEmployee } = require('../services/identityService');
 const { toPublicPosting } = require('../utils/publicPosting');
-const { allowedFrom } = require('../utils/applicationRules');
+const { allowedFrom, reapplyProblem } = require('../utils/applicationRules');
 const { walletProblem } = require('../utils/verifiedContact');
-const { offerMessage, offerVersion, offerSigner, signatureProblem } = require('../utils/offerMessage');
+const {
+  offerTerms, changedTerms, appliedTermsProblem, offerMessage, offerVersion, offerSigner, signatureProblem, changesProblem
+} = require('../utils/offerMessage');
 
 // Matches rows whose status is in `statuses`. SQL's IN never matches null, which older
 // rows use for "not reviewed yet".
@@ -38,13 +40,14 @@ const STATUS_CHANGED = 'This application has changed since you opened it. Please
 // user-editable. Flagged as a known gap in CLAUDE.md; closed here because resolving the
 // caller from auth_subject made the durable form free.
 // An application that still ties the worker to this posting. Anything outside this set —
-// completed, declined, rejected — is finished business: applyToJob resets such a row for a
-// fresh application, and saveJob must likewise not treat it as a live application.
+// completed, declined, rejected — is finished business: applyToJob resets a completed or
+// declined row for a fresh application (a rejection stands, see reapplyProblem), and saveJob
+// must likewise not treat any of them as a live application.
 //
 // Hoisted from inside applyToJob, which already had it right. saveJob was the outlier: it
 // blocked on the existence of *any* application row, so once a worker completed a contract
 // the job could never be saved again, while the job list went on showing Save and Apply
-// because its own query excludes exactly these three statuses
+// because its own query excluded those statuses
 // (jobPostingController.js:327). The button was unusable by construction.
 const ACTIVE_APPLICATION_STATUSES = ['pending', 'applied', 'accepted', 'signed', 'deployed'];
 
@@ -271,8 +274,15 @@ exports.applyToJob = async (req, res) => {
       });
     }
 
+    const problem = reapplyProblem(application?.application_status)
+      || appliedTermsProblem({ job: jobRecord, version: req.body.terms_version });
+    if (problem) {
+      const { status, ...body } = problem;
+      return res.status(status).json({ success: false, ...body });
+    }
+
     if (application) {
-      // Existing completed/declined/rejected application — reset it for re-apply.
+      // Existing completed/declined application — reset it for re-apply.
       // A new INSERT would violate the unique(employee_id, job_posting_id) constraint.
       console.log('💾 Resetting existing application for re-apply...');
       await application.update({
@@ -284,6 +294,7 @@ exports.applyToJob = async (req, res) => {
         offer_signed_at: null,
         blockchain_deployment_status: 'not_deployed',
         contract_snapshot: null,
+        applied_terms: offerTerms(jobRecord),
         signed_offer_id: null, // the signed_offers row itself stays
       });
       console.log('✅ Application reset for re-apply:', application.id);
@@ -294,7 +305,8 @@ exports.applyToJob = async (req, res) => {
         employee_id,
         job_posting_id,
         application_status: 'pending',
-        applied_at: new Date()
+        applied_at: new Date(),
+        applied_terms: offerTerms(jobRecord)
       });
       console.log('✅ Job application created successfully:', application.id);
     }
@@ -395,6 +407,9 @@ exports.getAppliedJobs = async (req, res) => {
       data: applications.map((app) => ({
         ...app.toJSON(),
         job: toPublicPosting(app.job),
+        ...(app.application_status === 'accepted' && app.job
+          ? { terms_changed: changedTerms(app.applied_terms, offerTerms(app.job)) }
+          : {}),
         // Lets the page tell that the terms it is showing are still the ones to sign.
         ...(app.application_status === 'accepted' && app.job && req.user?.smartWallet
           ? { offer_version: offerVersion(offerMessage({ application: app, job: app.job, worker: req.user.smartWallet })) }
@@ -430,7 +445,12 @@ exports.getOffer = async (req, res) => {
     const offer = offerMessage({ application, job, worker: req.user.smartWallet });
     res.status(200).json({
       success: true,
-      data: { offer, offer_version: offerVersion(offer), job: toPublicPosting(job) }
+      data: {
+        offer,
+        offer_version: offerVersion(offer),
+        terms_changed: changedTerms(application.applied_terms, offerTerms(job)),
+        job: toPublicPosting(job)
+      }
     });
   } catch (error) {
     console.error('Error preparing offer:', error);
@@ -449,9 +469,11 @@ const signOffer = (req, applicationId, from) => sequelize.transaction(async (tra
   if (!application) throw new StatusChangedError();
   const job = await JobPosting.findByPk(application.job_posting_id, { transaction, lock: transaction.LOCK.SHARE });
 
-  const { offer_signature: signature, offer_version: version } = req.body;
+  const { offer_signature: signature, offer_version: version, changes_confirmed: confirmed } = req.body;
   const offer = offerMessage({ application, job, worker: req.user.smartWallet });
-  const problem = signatureProblem({ offer, version, signature, wallets: req.user.signingWallets });
+  const changes = changedTerms(application.applied_terms, offerTerms(job));
+  const problem = signatureProblem({ offer, version, signature, wallets: req.user.signingWallets })
+    || changesProblem({ changes, confirmed });
   if (problem) throw new OfferRefusedError(problem);
 
   // The server's clock, never a date from the request.
@@ -463,6 +485,7 @@ const signOffer = (req, applicationId, from) => sequelize.transaction(async (tra
     message: offer,
     signature,
     signer_address: offerSigner(offer, signature),
+    confirmed_changes: changes.length > 0 ? changes : null,
     signed_at: signedAt
   }, { transaction });
 

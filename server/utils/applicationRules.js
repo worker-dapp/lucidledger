@@ -1,3 +1,5 @@
+const { offerTerms, changedTerms } = require('./offerMessage');
+
 // Who may make which change to a hiring record. The route guards answer "is the caller
 // involved in this record?"; these answer "is this change theirs to make, and does it make
 // sense now?" Pure functions, so CI can test them without a database.
@@ -20,7 +22,35 @@ const allowedFrom = (role, status) => {
   return typeof status === 'string' && Object.hasOwn(changes, status) ? changes[status] : null;
 };
 
+// Why this worker may not apply again, or null. `status` is their last application for the job.
+// A rejection stands for the life of the listing; a repost is a new listing, so it starts fresh.
+const reapplyProblem = (status) => (status === 'rejected'
+  ? {
+    status: 409,
+    code: 'ALREADY_REJECTED',
+    message: 'The employer has already turned down your application for this listing. You can apply again if they post the job as a new listing.'
+  }
+  : null);
+
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
+
+// Why a job may not be changed from `before` to `after`, or null. While a signed offer waits for
+// its contract, what the worker signed stays as it is. The recruiter and fee are checked
+// separately because the signed terms say only whether there is a recruiter.
+const jobChangeProblem = ({ before, after, signedOffers }) => {
+  if (!signedOffers) return null;
+  const changed = changedTerms(offerTerms(before), offerTerms(after)).length > 0
+    || String(before.recruiter_id ?? '') !== String(after.recruiter_id ?? '')
+    || String(before.recruiter_fee_amount ?? '') !== String(after.recruiter_fee_amount ?? '');
+  return changed
+    ? {
+      status: 409,
+      code: 'OFFER_SIGNED',
+      message: 'A worker has signed an offer for this job and is waiting for their contract. '
+        + 'You can change the terms or recruiter once the contract is deployed.'
+    }
+    : null;
+};
 
 // Why this contract may not be recorded, or null. `application` is the worker's signed
 // application for the job, or null when there is none.
@@ -66,4 +96,4 @@ const mediatorProblem = ({ mediator, employee, employer }) => {
   return null;
 };
 
-module.exports = { allowedFrom, contractProblem, feeProblem, mediatorProblem };
+module.exports = { allowedFrom, reapplyProblem, jobChangeProblem, contractProblem, feeProblem, mediatorProblem };

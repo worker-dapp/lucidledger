@@ -31,14 +31,16 @@ class ApiService {
       // Check if response is ok before trying to parse JSON
       if (!response.ok) {
         let errorMessage = `HTTP error! status: ${response.status}`;
+        let errorCode;
         try {
           const errorData = await response.json();
           errorMessage = errorData.message || errorMessage;
+          errorCode = errorData.code;
         } catch {
           // If response is not JSON, use status text
           errorMessage = response.statusText || errorMessage;
         }
-        throw new Error(errorMessage);
+        throw Object.assign(new Error(errorMessage), { code: errorCode });
       }
       
       const data = await response.json();
@@ -326,10 +328,11 @@ class ApiService {
     });
   }
 
-  async applyToJob(jobPostingId) {
+  // termsVersion says which terms the worker was looking at. The server refuses if they changed.
+  async applyToJob(jobPostingId, termsVersion) {
     return this.request('/job-applications/apply', {
       method: 'POST',
-      body: JSON.stringify({ job_posting_id: jobPostingId }),
+      body: JSON.stringify({ job_posting_id: jobPostingId, terms_version: termsVersion }),
     });
   }
 
