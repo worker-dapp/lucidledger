@@ -1,7 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { ethers } = require('ethers');
-const { offerMessage, offerVersion, offerSigner, signatureProblem } = require('./offerMessage');
+const {
+  offerTerms, signedTerms, termsVersion, changedTerms, appliedTermsProblem, offerMessage, offerVersion, offerSigner, signatureProblem, changesProblem
+} = require('./offerMessage');
 
 const key = ethers.Wallet.createRandom();
 const worker = ethers.Wallet.createRandom().address;
@@ -58,4 +60,57 @@ test('any changed term, or a new offer, needs a new signature', async () => {
 test('the message says no recruiter fees are owed when a recruiter is involved', () => {
   assert.match(build({ recruiter_id: '4' }).message.recruiterFees, /I owe no recruiter fees/);
   assert.match(build().message.recruiterFees, /No recruiter/);
+});
+
+test('a worker is told exactly which terms changed since they applied', () => {
+  const applied = JSON.parse(JSON.stringify(offerTerms(job)));
+  assert.deepStrictEqual(changedTerms(applied, offerTerms(job)), []);
+  assert.deepStrictEqual(changedTerms(applied, offerTerms({ ...job, salary: '5.00' })), [
+    { field: 'pay', before: '10.00 USDC / week', after: '5.00 USDC / week' }
+  ]);
+  assert.deepStrictEqual(
+    changedTerms(applied, offerTerms({ ...job, location: 'Site B', recruiter_id: '4' })).map((c) => c.field),
+    ['location', 'recruiterFees']
+  );
+});
+
+test('every term in the offer is compared, and the recruiter fee amount is never included', () => {
+  const { statement, applicationId, jobPostingId, offerSentAt, worker: _worker, ...signed } = build().message;
+  assert.deepStrictEqual(Object.keys(offerTerms(job)), Object.keys(signed));
+  assert.ok(!JSON.stringify(offerTerms({ ...job, recruiter_id: '4', recruiter_fee_amount: '987' })).includes('987'));
+});
+
+test('an application from before terms were saved has nothing to compare', () => {
+  assert.deepStrictEqual(changedTerms(null, offerTerms(job)), []);
+});
+
+test('changed terms can be signed only once the worker confirms them', () => {
+  const changes = [{ field: 'pay', before: 'a', after: 'b' }];
+  assert.strictEqual(changesProblem({ changes: [], confirmed: undefined }), null);
+  assert.strictEqual(changesProblem({ changes, confirmed: true }), null);
+  for (const confirmed of [undefined, false, 'true', 1]) {
+    assert.strictEqual(changesProblem({ changes, confirmed }).code, 'CHANGES_NOT_CONFIRMED');
+  }
+});
+
+test('applying is refused unless the page showed the current terms', () => {
+  const version = termsVersion(job);
+  assert.strictEqual(appliedTermsProblem({ job, version }), null);
+  assert.strictEqual(appliedTermsProblem({ job: { ...job, positions_available: 9 }, version }), null);
+  for (const changed of [{ salary: '5.00' }, { location: 'Site B' }, { recruiter_id: '4' }]) {
+    assert.strictEqual(appliedTermsProblem({ job: { ...job, ...changed }, version })?.code, 'TERMS_CHANGED');
+  }
+  assert.strictEqual(appliedTermsProblem({ job, version: undefined })?.code, 'TERMS_CHANGED');
+});
+
+test('the terms a contract must carry are read from the signed offer', () => {
+  const terms = (job) => signedTerms(offerMessage({ application: { id: 1 }, job: { id: 2, currency: 'USDC', ...job }, worker: '0xW' }));
+  assert.deepStrictEqual(terms({ salary: '1200.50', pay_frequency: 'monthly', selected_oracles: 'qr, manual_verification' }), {
+    worker: '0xW', jobId: '2', pay: '1200.50 USDC / monthly', amount: '1200.50', payFrequency: 'monthly', verification: ['manual', 'qr']
+  });
+  assert.strictEqual(terms({ salary: '1.00', currency: 'USD' }).amount, '1.00');
+  assert.strictEqual(terms({ salary: '1.00', currency: 'EUR' }).amount, null);
+  const none = terms({ salary: null, selected_oracles: null });
+  assert.strictEqual(none.amount, null);
+  assert.deepStrictEqual(none.verification, []);
 });

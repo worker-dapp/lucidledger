@@ -3,19 +3,16 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import EmployeeNavbar from "../components/EmployeeNavbar";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
+import TermsChangedNotice from "../components/TermsChangedNotice";
+import RecruiterNotice from "../components/RecruiterNotice";
 import apiService from '../services/api';
 import { sameId } from '../utils/ids';
+import { formatDay } from '../utils/dates';
+import { verificationText } from '../utils/verification';
+import { TERM_LABELS, changedTerms } from '../utils/terms';
 import { useAuth } from "../hooks/useAuth";
 import EmployeeLayout from "../components/EmployeeLayout";
 import { useEmployee } from "../components/EmployeeContext";
-
-const VERIFICATION_LABELS = {
-  manual: 'Manual verification by a supervisor',
-  qr: 'QR code clock-in',
-  nfc: 'NFC badge clock-in',
-};
-const verificationText = (selected) =>
-  selected.split(',').map((key) => VERIFICATION_LABELS[key.trim()] || key.trim()).join(', ');
 
 const EmployeeJobsPageInner = () => {
   const { user, primaryWallet, login } = useAuth();
@@ -38,11 +35,18 @@ const EmployeeJobsPageInner = () => {
   const [showDeclineModal, setShowDeclineModal] = useState(false);
   const [declining, setDeclining] = useState(false);
   const [feeDisclosureAck, setFeeDisclosureAck] = useState(false);
+  const [changesConfirmed, setChangesConfirmed] = useState(false);
 
   // Demo mode detection
   const isDemoMode = import.meta.env.VITE_DEMO_MODE === 'true';
   const [showDemoInfo, setShowDemoInfo] = useState(isDemoMode);
 
+
+  // A tick applies to one offer on one set of terms, so it is cleared when either changes.
+  useEffect(() => {
+    setFeeDisclosureAck(false);
+    setChangesConfirmed(false);
+  }, [selectedJob?.id, selectedJob?.offer_version]);
 
   // Fetch jobs when employee data is loaded or filter changes
   useEffect(() => {
@@ -117,7 +121,9 @@ const EmployeeJobsPageInner = () => {
         if (action === 'save') {
           handleSaveJob(job);
         } else if (action === 'apply') {
-          handleApplyToJob(job);
+          // Apply on the terms they saw before logging in, not whatever the job says now.
+          const pending = JSON.parse(localStorage.getItem('pendingAction') || '{}');
+          handleApplyToJob({ ...job, terms_version: pending.termsVersion ?? job.terms_version, terms: pending.terms ?? job.terms });
         }
       }
 
@@ -174,11 +180,12 @@ const EmployeeJobsPageInner = () => {
             is_saved: app.is_saved,
             application_status: app.application_status,
             application_id: app.id,
-            offer_version: app.offer_version
+            offer_version: app.offer_version,
+            terms_changed: app.terms_changed
           }));
       }
       
-      const visibleJobs = (data || []).filter(job => !['signed', 'deployed', 'declined', 'completed'].includes(job.application_status));
+      const visibleJobs = (data || []).filter(job => !['signed', 'deployed', 'declined', 'withdrawn', 'completed'].includes(job.application_status));
       setJobs(visibleJobs);
       if (visibleJobs.length > 0) {
         setSelectedJob(visibleJobs[0]);
@@ -206,7 +213,6 @@ const EmployeeJobsPageInner = () => {
 
   const handleJobClick = (job) => {
     setSelectedJob(job);
-    setFeeDisclosureAck(false);
     // On mobile screens, show modal instead of side panel
     if (window.innerWidth < 1024) {
       setShowJobModal(true);
@@ -284,6 +290,8 @@ const EmployeeJobsPageInner = () => {
       localStorage.setItem('pendingAction', JSON.stringify({
         type: 'apply',
         jobId: job.id,
+        termsVersion: job.terms_version,
+        terms: job.terms,
         timestamp: Date.now()
       }));
       localStorage.setItem('pendingRole', 'employee');
@@ -308,7 +316,7 @@ const EmployeeJobsPageInner = () => {
 
     setProcessingJobId(job.id);
     try {
-      await apiService.applyToJob(job.id);
+      await apiService.applyToJob(job.id, job.terms_version);
       
       // If on saved filter, refetch to remove the job from saved list
       if (activeFilter === 'saved') {
@@ -330,6 +338,21 @@ const EmployeeJobsPageInner = () => {
       alert('Application submitted successfully!');
     } catch (err) {
       console.error('Error applying to job:', err);
+      if (err?.code === 'TERMS_CHANGED') {
+        // Show the job as it is now and what changed, so the worker can decide again.
+        const { data: current } = await apiService.getJobPostingById(job.id).catch(() => ({}));
+        if (current) {
+          const changes = changedTerms(job.terms, current.terms);
+          const updated = { ...job, ...current, jobTitle: current.title, companyName: current.company_name, page_changes: changes };
+          setJobs((prev) => prev.map((j) => (j.id === job.id ? updated : j)));
+          setSelectedJob(updated);
+          if (window.innerWidth < 1024) setShowJobModal(true);
+          if (changes.length) {
+            alert(`This job has changed since you opened the page.\n\nWhat changed: ${changes.map(({ field }) => TERM_LABELS[field] || field).join(', ')}\n\nThe details are shown above the Apply button. Apply again if you still want the job.`);
+            return;
+          }
+        }
+      }
       // apiService throws new Error(body.message), so the server's reason is on
       // err.message. Hardcoding the alert hid it — "You already have an active
       // application for this job" surfaced as a generic failure, which reads as a bug in
@@ -356,16 +379,20 @@ const EmployeeJobsPageInner = () => {
       return;
     }
 
+    if (selectedJob.terms_changed?.length && !changesConfirmed) {
+      alert('Please review what changed since you applied, and confirm it before signing.');
+      return;
+    }
+
     setSigning(true);
     try {
       // The server builds the message from the job's current terms. If they are not the terms
       // on this page, show the new ones and let the worker decide again.
       const { data: current } = await apiService.getOffer(selectedJob.application_id);
       if (current.offer_version !== selectedJob.offer_version) {
-        const updated = { ...selectedJob, ...current.job, offer_version: current.offer_version };
+        const updated = { ...selectedJob, ...current.job, offer_version: current.offer_version, terms_changed: current.terms_changed };
         setJobs(jobs.map(job => job.application_id === updated.application_id ? updated : job));
         setSelectedJob(updated);
-        setFeeDisclosureAck(false);
         alert('The terms of this offer have changed since you opened this page. Please review them, then sign if you still agree.');
         return;
       }
@@ -379,6 +406,7 @@ const EmployeeJobsPageInner = () => {
       await apiService.updateApplicationStatus(selectedJob.application_id, 'signed', {
         offer_signature: signature,
         offer_version: current.offer_version,
+        changes_confirmed: changesConfirmed,
       });
 
       const remainingJobs = jobs.filter(job => job.application_id !== selectedJob.application_id);
@@ -831,7 +859,7 @@ const EmployeeJobsPageInner = () => {
                   {selectedJob.application_deadline && (
                     <div className="bg-gray-50 px-3 sm:px-4 py-2 rounded-lg">
                       <span className="font-semibold text-[#0D3B66] text-xs sm:text-sm">⏰ Apply by: </span>
-                      <span className="text-gray-600 text-xs sm:text-sm">{new Date(selectedJob.application_deadline).toLocaleDateString()}</span>
+                      <span className="text-gray-600 text-xs sm:text-sm">{formatDay(selectedJob.application_deadline)}</span>
                     </div>
                   )}
                 </div>
@@ -868,6 +896,8 @@ const EmployeeJobsPageInner = () => {
                   </div>
                 )}
 
+                <RecruiterNotice job={selectedJob} />
+
                 {/* Additional Information */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {selectedJob.additional_compensation && (
@@ -891,6 +921,14 @@ const EmployeeJobsPageInner = () => {
                     <h4 className="font-semibold text-[#0D3B66] mb-2">🏢 About the Company</h4>
                     <p className="text-gray-600 leading-relaxed">{selectedJob.company_description}</p>
                   </div>
+                )}
+
+                {!selectedJob.application_status && (
+                  <TermsChangedNotice
+                    title="This job has changed since you opened the page"
+                    beforeLabel="Before"
+                    changes={selectedJob.page_changes}
+                  />
                 )}
 
                 {/* Action Buttons */}
@@ -917,6 +955,13 @@ const EmployeeJobsPageInner = () => {
                     ) : (
                       // Offers tab: action buttons
                       <div className="w-full space-y-3">
+                        <TermsChangedNotice
+                          title="This offer is different from the job you applied for"
+                          beforeLabel="When you applied"
+                          changes={selectedJob.terms_changed}
+                          confirmed={changesConfirmed}
+                          onConfirm={setChangesConfirmed}
+                        />
                         {selectedJob.has_recruiter && (
                           <label className="flex items-start gap-2 text-sm text-gray-700 bg-blue-50 border border-blue-200 rounded-lg p-3 cursor-pointer">
                             <input
@@ -934,7 +979,7 @@ const EmployeeJobsPageInner = () => {
                         <div className="flex gap-3 w-full">
                           <button
                             onClick={handleSignContract}
-                            disabled={signing || (selectedJob.has_recruiter && !feeDisclosureAck)}
+                            disabled={signing || (selectedJob.has_recruiter && !feeDisclosureAck) || (selectedJob.terms_changed?.length > 0 && !changesConfirmed)}
                             className="flex-1 py-3 px-4 sm:px-6 rounded-lg font-semibold transition-all text-sm sm:text-base bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {signing ? 'Signing...' : 'Sign & Accept'}
@@ -1112,7 +1157,7 @@ const EmployeeJobsPageInner = () => {
                   {selectedJob.application_deadline && (
                     <div className="bg-gray-50 px-3 sm:px-4 py-2 rounded-lg">
                       <span className="font-semibold text-[#0D3B66] text-xs sm:text-sm">⏰ Apply by: </span>
-                      <span className="text-gray-600 text-xs sm:text-sm">{new Date(selectedJob.application_deadline).toLocaleDateString()}</span>
+                      <span className="text-gray-600 text-xs sm:text-sm">{formatDay(selectedJob.application_deadline)}</span>
                     </div>
                   )}
                 </div>
@@ -1149,6 +1194,8 @@ const EmployeeJobsPageInner = () => {
                   </div>
                 )}
 
+                <RecruiterNotice job={selectedJob} />
+
                 {/* Additional Information */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {selectedJob.additional_compensation && (
@@ -1174,6 +1221,14 @@ const EmployeeJobsPageInner = () => {
                   </div>
                 )}
 
+                {!selectedJob.application_status && (
+                  <TermsChangedNotice
+                    title="This job has changed since you opened the page"
+                    beforeLabel="Before"
+                    changes={selectedJob.page_changes}
+                  />
+                )}
+
                 {/* Action Buttons */}
                 <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 pt-4 border-t border-gray-200">
                   {selectedJob.application_status === 'accepted' ? (
@@ -1196,6 +1251,13 @@ const EmployeeJobsPageInner = () => {
                       </div>
                     ) : (
                       <div className="w-full space-y-3">
+                        <TermsChangedNotice
+                          title="This offer is different from the job you applied for"
+                          beforeLabel="When you applied"
+                          changes={selectedJob.terms_changed}
+                          confirmed={changesConfirmed}
+                          onConfirm={setChangesConfirmed}
+                        />
                         {selectedJob.has_recruiter && (
                           <label className="flex items-start gap-2 text-sm text-gray-700 bg-blue-50 border border-blue-200 rounded-lg p-3 cursor-pointer">
                             <input
@@ -1213,7 +1275,7 @@ const EmployeeJobsPageInner = () => {
                         <div className="flex gap-3 w-full">
                           <button
                             onClick={handleSignContract}
-                            disabled={signing || (selectedJob.has_recruiter && !feeDisclosureAck)}
+                            disabled={signing || (selectedJob.has_recruiter && !feeDisclosureAck) || (selectedJob.terms_changed?.length > 0 && !changesConfirmed)}
                             className="flex-1 py-3 px-4 sm:px-6 rounded-lg font-semibold transition-all text-sm sm:text-base bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {signing ? 'Signing...' : 'Sign & Accept'}

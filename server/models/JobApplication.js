@@ -57,9 +57,23 @@ const JobApplication = sequelize.define('JobApplication', {
     type: DataTypes.JSONB,
     allowNull: true
   },
+  // The job's terms when the worker applied (utils/offerMessage.js), to show what changed since.
+  applied_terms: {
+    type: DataTypes.JSONB,
+    allowNull: true
+  },
   // The signed_offers row for the current offer. offer_signature is only on older rows.
   signed_offer_id: {
     type: DataTypes.BIGINT,
+    allowNull: true
+  },
+  // Set together when the employer withdraws a signed offer. The worker sees the reason.
+  withdrawn_at: {
+    type: DataTypes.DATE,
+    allowNull: true
+  },
+  withdrawal_reason: {
+    type: DataTypes.TEXT,
     allowNull: true
   }
 }, {

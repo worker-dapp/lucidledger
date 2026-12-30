@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { allowedFrom, contractProblem, feeProblem, mediatorProblem } = require('./applicationRules');
+const { allowedFrom, reapplyProblem, withdrawalReasonProblem, jobChangeProblem, contractProblem, feeProblem, mediatorProblem } = require('./applicationRules');
 
 const ROLES = ['employer', 'recruiter', 'worker', 'mediator', 'admin', undefined];
-const STATUSES = [null, 'pending', 'applied', 'accepted', 'rejected', 'signed', 'declined', 'deployed', 'completed'];
+const STATUSES = [null, 'pending', 'applied', 'accepted', 'rejected', 'signed', 'withdrawn', 'declined', 'deployed', 'completed'];
 
 test('every status change is refused except the listed ones', () => {
   const allowed = [];
@@ -18,6 +18,7 @@ test('every status change is refused except the listed ones', () => {
     'employer: applied > accepted', 'employer: applied > rejected',
     'employer: null > accepted', 'employer: null > rejected',
     'employer: pending > accepted', 'employer: pending > rejected',
+    'employer: signed > withdrawn',
     'recruiter: applied > accepted', 'recruiter: applied > rejected',
     'recruiter: null > accepted', 'recruiter: null > rejected',
     'recruiter: pending > accepted', 'recruiter: pending > rejected',
@@ -29,6 +30,18 @@ test('unexpected status values are refused', () => {
   for (const status of ['', 'SIGNED', 'constructor', '__proto__', 'toString', {}, ['signed'], 1]) {
     assert.strictEqual(allowedFrom('worker', status), null);
   }
+});
+
+test('a rejected worker cannot apply to the same listing again', () => {
+  assert.strictEqual(reapplyProblem('rejected').code, 'ALREADY_REJECTED');
+  for (const status of [undefined, null, 'completed', 'declined', 'withdrawn']) assert.strictEqual(reapplyProblem(status), null);
+});
+
+test('withdrawing an offer needs a reason of a sensible length', () => {
+  for (const reason of [undefined, null, '', '   ', 5, ['x'], 'x'.repeat(501)]) {
+    assert.strictEqual(withdrawalReasonProblem(reason).status, 400);
+  }
+  assert.strictEqual(withdrawalReasonProblem(' The project was cancelled. '), null);
 });
 
 const employer = { id: '1', auth_subject: 'did:privy:employer' };
@@ -76,4 +89,18 @@ test('a mediator who is a party, by login or by wallet, is refused', () => {
   }
   // Missing values never count as a match.
   assert.strictEqual(mediatorProblem({ mediator: { wallet_address: '0x9' }, employee: {}, employer: null }), null);
+});
+
+test('terms, recruiter and fee cannot change while a signed offer waits for its contract', () => {
+  const before = { title: 'Builder', salary: '10.00', recruiter_id: '7', recruiter_fee_amount: '50.00', positions_available: 2 };
+  const check = (over, signedOffers = 1) => jobChangeProblem({ before, after: { ...before, ...over }, signedOffers });
+  for (const over of [
+    { salary: '5.00' }, { title: 'Cleaner' }, { selected_oracles: 'qr' }, { description: 'x' },
+    { recruiter_id: '8' }, { recruiter_id: null, recruiter_fee_amount: null }, { recruiter_fee_amount: '1.00' }
+  ]) {
+    assert.strictEqual(check(over)?.code, 'OFFER_SIGNED');
+    assert.strictEqual(check(over, 0), null);
+  }
+  assert.strictEqual(check({}), null);
+  assert.strictEqual(check({ positions_available: 5, application_deadline: '2027-01-01' }), null);
 });

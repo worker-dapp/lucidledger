@@ -11,6 +11,7 @@ import {
   Zap,
 } from "lucide-react";
 import apiService from "../services/api";
+import ContractCheck from "../components/ContractCheck";
 import {
   getContractState,
   resolveDispute,
@@ -461,6 +462,7 @@ const MediatorResolution = () => {
               </p>
             ) : (
               <div className="space-y-4">
+                <ContractCheck key={selectedContract.id} contract={selectedContract} viewer="mediator" />
                 <div>
                   <p className="text-xs uppercase text-gray-400">Job</p>
                   <p className="font-medium text-[#0D3B66]">

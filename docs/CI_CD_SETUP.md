@@ -53,6 +53,7 @@ VITE_BASE_SEPOLIA_RPC      - Base Sepolia RPC URL
 VITE_BASESCAN_URL          - Block explorer URL
 VITE_USDC_ADDRESS          - USDC contract address
 VITE_FACTORY_ADDRESS       - WorkContractFactory address
+FACTORY_ADDRESS            - Optional: current and older factory addresses, comma-separated (server)
 
 # Admin
 VITE_ADMIN_EMAILS       - Admin emails (client-side)

@@ -243,8 +243,10 @@ const optionalAuth = async (req, res, next) => {
     // 2. Verify the token with JWKS
     const verified = await verifyJWTWithJWKS(token);
 
-    // 3. Attach user info to request if token is valid
+    // 3. Attach user info to request if token is valid. Handlers find the caller's record
+    // from authSubject, as with verifyToken; without it everyone looks logged out.
     req.user = verified;
+    req.authSubject = verified.sub || null;
 
     // 4. Proceed to the route
     next();

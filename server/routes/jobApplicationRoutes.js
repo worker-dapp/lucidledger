@@ -73,4 +73,12 @@ router.get('/:applicationId/offer', verifyToken,
   }),
   jobApplicationController.getOffer);
 
+router.post('/:applicationId/withdraw', verifyToken,
+  authorize('applicationParty', {
+    model: JobApplication,
+    paramName: 'applicationId',
+    via: { model: JobPosting, key: 'job_posting_id' }
+  }),
+  jobApplicationController.withdrawOffer);
+
 module.exports = router;

@@ -4,6 +4,7 @@ const { scopeToCaller } = require('../middleware/authorize');
 const { resolveEmployee } = require('../services/identityService');
 const { pickAllowedFields } = require('../utils/fields');
 const { toPublicPosting, publicPostingColumns } = require('../utils/publicPosting');
+const { jobChangeProblem } = require('../utils/applicationRules');
 
 // Fields a client may write on a job posting. Excluded by design:
 //   employer_id   ownership, assigned from the verified caller at creation
@@ -28,6 +29,30 @@ const ALLOWED_POSTING_FIELDS = [
 // `status` would let a caller create a posting already completed or closed.
 const ALLOWED_CREATE_FIELDS = [...ALLOWED_POSTING_FIELDS, 'status'];
 const CREATABLE_STATUSES = ['draft', 'active'];
+
+class JobChangeRefusedError extends Error {
+  constructor(problem) { super(problem.message); this.problem = problem; }
+}
+
+// Changes a job, unless that would alter what a worker has signed for (jobChangeProblem). The job
+// is locked first, and signing an offer locks it too, so one waits for the other. The check runs
+// on the saved row because the database tidies values (1 becomes 1.00); refusing undoes the save.
+const changeJob = (id, updates) => sequelize.transaction(async (transaction) => {
+  const job = await JobPosting.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+  const before = job.toJSON();
+  await job.update(updates, { transaction });
+  await job.reload({ transaction });
+  const signedOffers = await JobApplication.count({
+    where: { job_posting_id: id, application_status: 'signed' },
+    transaction
+  });
+  const problem = jobChangeProblem({ before, after: job.toJSON(), signedOffers });
+  if (problem) throw new JobChangeRefusedError(problem);
+  return job;
+});
+
+const refuseJobChange = (res, { problem: { status, ...body } }) =>
+  res.status(status).json({ success: false, ...body });
 
 class JobPostingController {
   // Create a new job posting (optionally from template)
@@ -222,13 +247,12 @@ class JobPostingController {
     try {
       // authorize('ownedByEmployer', { model: JobPosting }) on the route loaded this
       // posting, returned 404 if it does not exist, and proved the verified caller owns
-      // it. Nothing is left to check here.
-      const jobPosting = req.resource;
+      // it. changeJob refuses a change to terms a worker has signed.
 
       // PR A dropped employer_id from the payload, which protected the field we had
       // thought of. This is the allowlist form: it names what may be written, so a column
       // added later is not writable until someone says so (#96).
-      await jobPosting.update(pickAllowedFields(req.body, ALLOWED_POSTING_FIELDS));
+      const jobPosting = await changeJob(req.resource.id, pickAllowedFields(req.body, ALLOWED_POSTING_FIELDS));
 
       res.status(200).json({
         success: true,
@@ -236,6 +260,7 @@ class JobPostingController {
         message: 'Job posting updated successfully'
       });
     } catch (error) {
+      if (error instanceof JobChangeRefusedError) return refuseJobChange(res, error);
       console.error('Error updating job posting:', error);
       res.status(500).json({
         success: false,
@@ -352,7 +377,7 @@ class JobPostingController {
              FROM job_applications
              WHERE job_posting_id = jp.id
                AND employee_id = :employeeId
-               AND application_status NOT IN ('completed', 'declined', 'rejected')
+               AND application_status NOT IN ('completed', 'declined', 'withdrawn')
              ORDER BY applied_at DESC
              LIMIT 1
            ) active_app ON true
@@ -364,6 +389,7 @@ class JobPostingController {
             type: sequelize.QueryTypes.SELECT
           }
         );
+        jobPostings = jobPostings.map((row) => ({ ...row, ...toPublicPosting(row) }));
       } else {
         // No employee_id: show all active jobs for public/anonymous users
         jobPostings = await JobPosting.findAll({
@@ -406,8 +432,7 @@ class JobPostingController {
       // The route guard loaded the posting and proved the caller owns it. Previously there
       // was no ownership check: any approved employer could assign a recruiter to any other
       // employer's posting, and set the fee that employer would owe (#152).
-      const job = req.resource;
-      const id = job.id;
+      const id = req.resource.id;
 
       if (recruiter_id) {
         const { Recruiter } = require('../models');
@@ -415,13 +440,13 @@ class JobPostingController {
         if (!recruiter || recruiter.status !== 'active') {
           return res.status(404).json({ success: false, message: 'Recruiter not found or inactive' });
         }
-        await job.update({
+        await changeJob(id, {
           recruiter_id,
           recruiter_fee_amount: recruiter_fee_amount || null
         });
       } else {
         // Unassign
-        await job.update({ recruiter_id: null, recruiter_fee_amount: null });
+        await changeJob(id, { recruiter_id: null, recruiter_fee_amount: null });
       }
 
       const updated = await JobPosting.findByPk(id, {
@@ -430,6 +455,7 @@ class JobPostingController {
 
       res.status(200).json({ success: true, data: updated });
     } catch (error) {
+      if (error instanceof JobChangeRefusedError) return refuseJobChange(res, error);
       console.error('Error assigning recruiter:', error);
       res.status(500).json({ success: false, message: 'Error assigning recruiter', error: error.message });
     }

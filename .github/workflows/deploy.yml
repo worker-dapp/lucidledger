@@ -169,6 +169,9 @@ jobs:
         BASE_RPC_URL=${{ vars.BASE_RPC_URL }}
         # USDC token contract (reuses the client's variable — same address) for on-chain fee-payment verification
         USDC_ADDRESS=${{ vars.VITE_USDC_ADDRESS }}
+        # Contract factory, for checking contracts against signed offers. Reuses the client's variable;
+        # set FACTORY_ADDRESS as well to list older factories (comma-separated)
+        FACTORY_ADDRESS=${{ vars.FACTORY_ADDRESS || vars.VITE_FACTORY_ADDRESS }}
         # NFC Oracle
         NFC_ORACLE_ADDRESS=${{ vars.NFC_ORACLE_ADDRESS }}
         SERVER_ENV_EOF

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useEmployer } from "../components/EmployerContext";
 import apiService from "../services/api";
+import ContractCheck from "../components/ContractCheck";
 import {
   getContractState,
   approveAndPay,
@@ -503,6 +504,11 @@ const WorkforceDashboard = () => {
                           <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${statusStyles[contract.status] || "bg-gray-100 text-gray-600"}`}>
                             {contract.status}
                           </span>
+                          {contract.terms_check === "differs" && (
+                            <span className="ml-1 inline-flex px-2.5 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                              Doesn't match offer
+                            </span>
+                          )}
                         </td>
                         <td className="px-6 py-4">
                           <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${verificationStyles[contract.verification_status] || "bg-gray-100 text-gray-600"}`}>
@@ -545,6 +551,9 @@ const WorkforceDashboard = () => {
             {!selectedContract && <p className="text-sm text-gray-500">Select a contract to view details.</p>}
             {selectedContract && (
               <>
+                <div className="mb-4">
+                  <ContractCheck key={selectedContract.id} contract={selectedContract} viewer="employer" />
+                </div>
                 <div className="space-y-3 text-sm text-gray-700">
                   <div>
                     <p className="text-xs uppercase text-gray-400">Worker</p>

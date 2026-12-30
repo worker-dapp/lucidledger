@@ -61,7 +61,10 @@ async function runMigrationsOnStartup() {
       '037-recruiter-fee-tx-once.sql',
       '038-one-role-per-login.sql',
       '039-signed-offers.sql',
-      '040-usdc-currency.sql'
+      '040-usdc-currency.sql',
+      '041-applied-terms.sql',
+      '042-contract-check.sql',
+      '043-withdrawn-offers.sql'
     ];
 
     for (const file of migrationFiles) {

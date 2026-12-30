@@ -9,6 +9,7 @@ const statusBadgeStyles = {
   signed: "bg-purple-100 text-purple-800",
   rejected: "bg-red-100 text-red-800",
   declined: "bg-amber-100 text-amber-800",
+  withdrawn: "bg-orange-100 text-orange-800",
   deployed: "bg-gray-100 text-gray-700",
 };
 
@@ -18,11 +19,12 @@ const statusDisplayLabels = {
   signed: "Signed",
   rejected: "Rejected",
   declined: "Declined by worker",
+  withdrawn: "Offer withdrawn",
   deployed: "Deployed",
 };
 
 const isPendingStatus = (status) => !status || status === "pending";
-const isArchivedStatus = (status) => status === "rejected" || status === "declined" || status === "deployed";
+const isArchivedStatus = (status) => status === "rejected" || status === "declined" || status === "withdrawn" || status === "deployed";
 
 const CandidatePipelineTab = () => {
   const { recruiterId, isLoading: recruiterLoading } = useRecruiter();
@@ -93,7 +95,7 @@ const CandidatePipelineTab = () => {
     const term = searchTerm.trim().toLowerCase();
     return applications.filter((application) => {
       const status = application.application_status || "pending";
-      if (!showArchived && isArchivedStatus(status)) {
+      if (isAllView && !showArchived && isArchivedStatus(status)) {
         return false;
       }
       const employeeName = `${application?.employee?.first_name || ""} ${application?.employee?.last_name || ""}`.trim();
@@ -103,7 +105,7 @@ const CandidatePipelineTab = () => {
       }
       return employeeName.toLowerCase().includes(term) || jobTitle.toLowerCase().includes(term);
     });
-  }, [applications, searchTerm, showArchived]);
+  }, [applications, searchTerm, showArchived, isAllView]);
 
   useEffect(() => {
     if (!selectedApplication) {
@@ -186,7 +188,7 @@ const CandidatePipelineTab = () => {
           <p className="text-sm text-gray-500">Review applicants for jobs assigned to you and move them forward.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {["all", "pending", "accepted", "signed", "rejected", "declined"].map((status) => (
+          {["all", "pending", "accepted", "signed", "rejected", "declined", "withdrawn"].map((status) => (
             <button
               key={status}
               onClick={() => setStatusFilter(status)}
@@ -208,15 +210,17 @@ const CandidatePipelineTab = () => {
             <div className="flex items-center justify-between text-sm text-gray-600">
               <Users className="h-4 w-4" />
               <span>{filteredApplications.length} candidates</span>
-              <label className="flex items-center gap-2 text-xs text-gray-500">
-                <input
-                  type="checkbox"
-                  checked={showArchived}
-                  onChange={(event) => setShowArchived(event.target.checked)}
-                  className="rounded border-gray-300 text-[#EE964B] focus:ring-[#EE964B]"
-                />
-                View archived
-              </label>
+              {isAllView && (
+                <label className="flex items-center gap-2 text-xs text-gray-500">
+                  <input
+                    type="checkbox"
+                    checked={showArchived}
+                    onChange={(event) => setShowArchived(event.target.checked)}
+                    className="rounded border-gray-300 text-[#EE964B] focus:ring-[#EE964B]"
+                  />
+                  View archived
+                </label>
+              )}
             </div>
             <div className="relative">
               <Search className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
@@ -361,6 +365,13 @@ const CandidatePipelineTab = () => {
                   {statusDisplayLabels[selectedApplication.application_status || "pending"] || selectedApplication.application_status || "pending"}
                 </span>
               </div>
+
+              {selectedApplication.application_status === "withdrawn" && (
+                <div className="bg-orange-50 border border-orange-200 rounded-lg p-3 text-sm text-orange-900 break-words">
+                  <strong>Offer withdrawn by the employer on {formatDate(selectedApplication.withdrawn_at)}.</strong>{" "}
+                  Reason: {selectedApplication.withdrawal_reason}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm text-gray-600">
                 <div>

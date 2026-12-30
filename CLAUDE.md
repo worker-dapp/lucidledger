@@ -181,7 +181,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 040)
+- SQL files in `server/migrations/` (001 through 043)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -319,16 +319,31 @@ forms do not offer a choice.
 
 4. **Application Flow**:
    - Save → `saved_jobs` record (can unsave)
-   - Apply → `job_applications` record, removes from saved_jobs
+   - Apply → `job_applications` record, removes from saved_jobs. The page sends back the
+     `terms_version` it showed; if the job has changed, the server refuses and the page shows how
+   - A rejected worker can't apply to the same listing again (`reapplyProblem`); a repost is a new one
    - Employer reviews → accepts/rejects application
    - Worker signs the offer: the server builds the message from the current terms
      (`utils/offerMessage.js`), checks the signature against the login's own wallets in Privy, and
      keeps message + signature in `signed_offers`, which the database never lets change (#194)
+   - The terms are saved when the worker applies. If they differ at signing, the worker sees what
+     changed and must confirm it; the server refuses the signature otherwise (#202)
+   - While a signed offer waits for its contract, the job's terms, recruiter and fee can't change.
+     Write them only through `changeJob()` in `jobPostingController.js`
 
 5. **Contract Deployment** (AwaitingDeploymentTab):
    - Accepted applications appear for contract deployment
-   - Employer deploys ManualWorkContract via factory with USDC escrow
+   - Employer deploys ManualWorkContract via factory with USDC escrow, on the pay, wallet and
+     verification in the signed offer (`signed_terms`), not the job as it is now
+   - When the contract is recorded, the server reads our factory's event from the blockchain and
+     compares it with the signed offer (`services/contractCheckService.js`, #73). `terms_check` is
+     `matches`, `differs` or `unchecked`; the contract is recorded either way, and `unchecked` must
+     never be shown as a match. Needs `FACTORY_ADDRESS`; keep replaced factories in that list
    - Worker signs contract on-chain
+   - Until it is funded, the employer (not the recruiter) can withdraw a signed offer with a reason
+     the worker sees: status `withdrawn`, through its own route (#64). `signed_offers` keeps the
+     row, and the worker may apply again. If it was funded anyway, the contract is still recorded,
+     with `offer_withdrawn_at` set
 
 6. **Job Status Transitions**:
    - `active` → stays active until all positions have deployed contracts
@@ -371,6 +386,11 @@ PRIVY_ISSUER=privy.io
 # (server-side lookup keyed by the JWT sub), so it cannot be granted via a request header
 # or by writing to the database.
 ADMIN_EMAILS=admin@example.com
+
+# Blockchain. FACTORY_ADDRESS: same as the client's; comma-separated if a factory was replaced
+BASE_RPC_URL=https://sepolia.base.org
+USDC_ADDRESS=0x036CbD53842c5426634e7929541eC2318f3dCF7e
+FACTORY_ADDRESS=your_factory_address
 
 # Demo Mode
 DEMO_MODE=true
