@@ -274,13 +274,6 @@ class ApiService {
   }
 
   // Oracle Verification API methods
-  async createOracleVerification(verificationData) {
-    return this.request('/oracle-verifications', {
-      method: 'POST',
-      body: JSON.stringify(verificationData),
-    });
-  }
-
   async getOracleVerifications(contractId) {
     return this.request(`/oracle-verifications?contract_id=${contractId}`);
   }

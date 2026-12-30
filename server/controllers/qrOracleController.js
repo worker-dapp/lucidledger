@@ -128,8 +128,16 @@ class QrOracleController {
         const qrTokenRow = updatedRows[0];
         const { deployed_contract_id, employee_id } = qrTokenRow;
 
-        // Verify contract is still active at scan time
+        // Verify the contract is this kiosk's employer's, and still active at scan time
         const contract = await DeployedContract.findByPk(deployed_contract_id, { transaction: t });
+        // A kiosk records work only for the employer it is registered to, as badge scans
+        // do. Throwing rolls back the token, so the worker can still use it at the right kiosk.
+        if (contract && String(contract.employer_id) !== String(kiosk.employer_id)) {
+          throw Object.assign(
+            new Error('This kiosk belongs to a different employer'),
+            { status: 403, code: 'WRONG_EMPLOYER' }
+          );
+        }
         if (!contract || contract.status !== 'active') {
           throw Object.assign(new Error('Contract is no longer active'), { status: 400, code: 'CONTRACT_INACTIVE' });
         }
@@ -238,17 +246,12 @@ class QrOracleController {
   // ---------------------------------------------------------------------------
   // GET /api/presence-events?contract_id=X
   // Returns presence event history for a contract.
-  // Auth: Privy JWT (verifyToken)
+  // Auth: verifyToken + authorize('contractParty'), which loads the contract as req.resource
   // ---------------------------------------------------------------------------
   static async getPresenceEvents(req, res) {
     try {
-      const { contract_id } = req.query;
-      if (!contract_id) {
-        return res.status(400).json({ success: false, message: 'contract_id is required' });
-      }
-
       const events = await PresenceEvent.findAll({
-        where: { deployed_contract_id: contract_id },
+        where: { deployed_contract_id: req.resource.id },
         include: [{ model: KioskDevice, as: 'kioskDevice', attributes: ['site_name', 'device_id'] }],
         order: [['server_timestamp', 'DESC']]
       });

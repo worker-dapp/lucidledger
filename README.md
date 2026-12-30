@@ -181,7 +181,7 @@ All routes are prefixed with `/api` and protected by Privy JWT authentication. S
 | Job Applications | Apply, save, and manage application status | `/api/job-applications` |
 | Deployed Contracts | Record and query on-chain contracts | `/api/deployed-contracts` |
 | Contract Templates | Reusable contract template library | `/api/contract-templates` |
-| Oracle Verifications | Record oracle verification events | `/api/oracle-verifications` |
+| Oracle Verifications | Read oracle verification records | `/api/oracle-verifications` |
 | Payment Transactions | Record payment history | `/api/payment-transactions` |
 | Mediators | Mediator registration and listing | `/api/mediators` |
 | Dispute History | Dispute records per contract | `/api/dispute-history` |

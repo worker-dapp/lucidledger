@@ -15,9 +15,6 @@ const onNamedContract = (from, paramName) =>
 router.get('/', verifyToken, onNamedContract('query', 'contract_id'),
   OracleVerificationController.getOracleVerificationsByContract);
 
-router.post('/', verifyToken, onNamedContract('body', 'deployed_contract_id'),
-  OracleVerificationController.createOracleVerification);
-
 router.get('/latest/:contract_id', verifyToken, onNamedContract('params', 'contract_id'),
   OracleVerificationController.getLatestOracleVerifications);
 
