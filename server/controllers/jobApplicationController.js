@@ -3,9 +3,9 @@ const { Op } = require('sequelize');
 const { sequelize } = require('../config/database');
 const { logAction } = require('./auditLogController');
 const { scopeToCaller } = require('../middleware/authorize');
-const { resolveEmployee } = require('../services/identityService');
+const { resolveEmployee, resolveEmployer } = require('../services/identityService');
 const { toPublicPosting } = require('../utils/publicPosting');
-const { allowedFrom, reapplyProblem } = require('../utils/applicationRules');
+const { allowedFrom, reapplyProblem, withdrawalReasonProblem } = require('../utils/applicationRules');
 const { walletProblem } = require('../utils/verifiedContact');
 const {
   offerTerms, signedTerms, changedTerms, appliedTermsProblem, offerMessage, offerVersion, offerSigner, signatureProblem, changesProblem
@@ -40,8 +40,8 @@ const STATUS_CHANGED = 'This application has changed since you opened it. Please
 // user-editable. Flagged as a known gap in CLAUDE.md; closed here because resolving the
 // caller from auth_subject made the durable form free.
 // An application that still ties the worker to this posting. Anything outside this set —
-// completed, declined, rejected — is finished business: applyToJob resets a completed or
-// declined row for a fresh application (a rejection stands, see reapplyProblem), and saveJob
+// completed, declined, withdrawn, rejected — is finished business: applyToJob resets such a
+// row for a fresh application (a rejection stands, see reapplyProblem), and saveJob
 // must likewise not treat any of them as a live application.
 //
 // Hoisted from inside applyToJob, which already had it right. saveJob was the outlier: it
@@ -282,10 +282,11 @@ exports.applyToJob = async (req, res) => {
     }
 
     if (application) {
-      // Existing completed/declined application — reset it for re-apply.
+      // Existing completed/declined/withdrawn application — reset it for re-apply.
       // A new INSERT would violate the unique(employee_id, job_posting_id) constraint.
       console.log('💾 Resetting existing application for re-apply...');
-      await application.update({
+      // The status is matched again: a contract may be recorded for it at the same moment.
+      const [reset] = await JobApplication.update({
         application_status: 'pending',
         applied_at: new Date(),
         offer_sent_at: null,
@@ -296,7 +297,11 @@ exports.applyToJob = async (req, res) => {
         contract_snapshot: null,
         applied_terms: offerTerms(jobRecord),
         signed_offer_id: null, // the signed_offers row itself stays
-      });
+        withdrawn_at: null,
+        withdrawal_reason: null,
+      }, { where: { id: application.id, ...statusIn([application.application_status]) } });
+      if (reset !== 1) return res.status(409).json({ success: false, message: STATUS_CHANGED });
+      await application.reload();
       console.log('✅ Application reset for re-apply:', application.id);
     } else {
       // No prior application — create fresh
@@ -579,6 +584,51 @@ exports.updateApplicationStatus = async (req, res) => {
   }
 };
 
+// POST /api/job-applications/:applicationId/withdraw — the employer takes back an offer the
+// worker has signed, before its contract is funded (#64). The signed offer stays on record.
+//
+// The guard admits either party; withdrawing is the employer's alone.
+exports.withdrawOffer = async (req, res) => {
+  try {
+    const application = req.resource;
+    const job = req.resourceParent;
+    const employer = await resolveEmployer(req);
+    if (!employer || String(job.employer_id) !== String(employer.id)) {
+      return res.status(403).json({ success: false, message: 'Only the employer can withdraw this offer' });
+    }
+    const problem = withdrawalReasonProblem(req.body.reason);
+    if (problem) return res.status(problem.status).json({ success: false, message: problem.message });
+
+    // The status is matched in the update, so this and recording a contract cannot both win.
+    const reason = req.body.reason.trim();
+    const [updated] = await JobApplication.update(
+      { application_status: 'withdrawn', withdrawn_at: new Date(), withdrawal_reason: reason },
+      { where: { id: application.id, ...statusIn(allowedFrom('employer', 'withdrawn')) } }
+    );
+    if (updated !== 1) return res.status(409).json({ success: false, message: STATUS_CHANGED });
+    await application.reload();
+
+    await logAction({
+      actorType: 'employer',
+      actorId: employer.id,
+      actorName: null,
+      actionType: 'offer_withdrawn',
+      actionDescription: `Signed offer withdrawn for "${job.title || 'job'}": ${reason}`,
+      entityType: 'job_application',
+      entityId: application.id,
+      entityIdentifier: job.title || `Application #${application.id}`,
+      oldValue: { status: 'signed', signed_offer_id: application.signed_offer_id },
+      newValue: { status: 'withdrawn', reason },
+      employerId: employer.id,
+    });
+
+    res.status(200).json({ success: true, message: 'Offer withdrawn', data: application });
+  } catch (error) {
+    console.error('Error withdrawing offer:', error);
+    res.status(500).json({ success: false, message: 'Error withdrawing the offer' });
+  }
+};
+
 // Get applications for an employer (filterable)
 // GET /api/job-applications/employer — applications to the caller's own postings.
 //
@@ -730,7 +780,8 @@ const bulkUpdateScoped = async (req, res, { column, as, role }) => {
       });
     }
 
-    const from = allowedFrom(as, status);
+    // Withdrawing needs a reason, so it has its own route.
+    const from = status === 'withdrawn' ? null : allowedFrom(as, status);
     if (!from) {
       return res.status(403).json({ success: false, message: 'You cannot make this change to an application' });
     }

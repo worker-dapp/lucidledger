@@ -377,7 +377,7 @@ class JobPostingController {
              FROM job_applications
              WHERE job_posting_id = jp.id
                AND employee_id = :employeeId
-               AND application_status NOT IN ('completed', 'declined')
+               AND application_status NOT IN ('completed', 'declined', 'withdrawn')
              ORDER BY applied_at DESC
              LIMIT 1
            ) active_app ON true

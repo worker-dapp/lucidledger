@@ -6,12 +6,13 @@ const { offerTerms, changedTerms } = require('./offerMessage');
 
 const AWAITING_REVIEW = [null, 'pending', 'applied'];
 const OFFER_OPEN = ['accepted'];
+const AWAITING_CONTRACT = ['signed'];
 
 // role -> new status -> the statuses it may come from. Anything not listed is refused.
 // 'deployed' and 'completed' are absent on purpose: only the server sets them, when a
 // contract is recorded or finished.
 const TRANSITIONS = {
-  employer: { accepted: AWAITING_REVIEW, rejected: AWAITING_REVIEW },
+  employer: { accepted: AWAITING_REVIEW, rejected: AWAITING_REVIEW, withdrawn: AWAITING_CONTRACT },
   recruiter: { accepted: AWAITING_REVIEW, rejected: AWAITING_REVIEW },
   worker: { signed: OFFER_OPEN, declined: OFFER_OPEN }
 };
@@ -32,6 +33,18 @@ const reapplyProblem = (status) => (status === 'rejected'
   }
   : null);
 
+const MAX_REASON = 500;
+
+// Why this reason for withdrawing an offer won't do, or null. The worker is shown it.
+const withdrawalReasonProblem = (reason) => {
+  if (typeof reason !== 'string' || !reason.trim()) {
+    return { status: 400, message: 'Please give a reason. The worker will see it.' };
+  }
+  return reason.trim().length > MAX_REASON
+    ? { status: 400, message: `Please keep the reason under ${MAX_REASON} characters.` }
+    : null;
+};
+
 const sameId = (a, b) => a != null && b != null && String(a) === String(b);
 
 // Why a job may not be changed from `before` to `after`, or null. While a signed offer waits for
@@ -47,13 +60,13 @@ const jobChangeProblem = ({ before, after, signedOffers }) => {
       status: 409,
       code: 'OFFER_SIGNED',
       message: 'A worker has signed an offer for this job and is waiting for their contract. '
-        + 'You can change the terms or recruiter once the contract is deployed.'
+        + 'You can change the terms or recruiter once the contract is deployed or the offer is withdrawn.'
     }
     : null;
 };
 
-// Why this contract may not be recorded, or null. `application` is the worker's signed
-// application for the job, or null when there is none.
+// Why this contract may not be recorded, or null. `application` is the worker's application for
+// the job, signed or since withdrawn, or null when there is none.
 const contractProblem = ({ job, employer, employee, application }) => {
   if (!job || !employer || !sameId(job.employer_id, employer.id)) {
     return { status: 403, message: 'This job does not belong to this employer' };
@@ -96,4 +109,4 @@ const mediatorProblem = ({ mediator, employee, employer }) => {
   return null;
 };
 
-module.exports = { allowedFrom, reapplyProblem, jobChangeProblem, contractProblem, feeProblem, mediatorProblem };
+module.exports = { allowedFrom, reapplyProblem, withdrawalReasonProblem, jobChangeProblem, contractProblem, feeProblem, mediatorProblem };

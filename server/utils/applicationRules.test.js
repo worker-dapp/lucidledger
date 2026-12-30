@@ -1,9 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { allowedFrom, reapplyProblem, jobChangeProblem, contractProblem, feeProblem, mediatorProblem } = require('./applicationRules');
+const { allowedFrom, reapplyProblem, withdrawalReasonProblem, jobChangeProblem, contractProblem, feeProblem, mediatorProblem } = require('./applicationRules');
 
 const ROLES = ['employer', 'recruiter', 'worker', 'mediator', 'admin', undefined];
-const STATUSES = [null, 'pending', 'applied', 'accepted', 'rejected', 'signed', 'declined', 'deployed', 'completed'];
+const STATUSES = [null, 'pending', 'applied', 'accepted', 'rejected', 'signed', 'withdrawn', 'declined', 'deployed', 'completed'];
 
 test('every status change is refused except the listed ones', () => {
   const allowed = [];
@@ -18,6 +18,7 @@ test('every status change is refused except the listed ones', () => {
     'employer: applied > accepted', 'employer: applied > rejected',
     'employer: null > accepted', 'employer: null > rejected',
     'employer: pending > accepted', 'employer: pending > rejected',
+    'employer: signed > withdrawn',
     'recruiter: applied > accepted', 'recruiter: applied > rejected',
     'recruiter: null > accepted', 'recruiter: null > rejected',
     'recruiter: pending > accepted', 'recruiter: pending > rejected',
@@ -33,7 +34,14 @@ test('unexpected status values are refused', () => {
 
 test('a rejected worker cannot apply to the same listing again', () => {
   assert.strictEqual(reapplyProblem('rejected').code, 'ALREADY_REJECTED');
-  for (const status of [undefined, null, 'completed', 'declined']) assert.strictEqual(reapplyProblem(status), null);
+  for (const status of [undefined, null, 'completed', 'declined', 'withdrawn']) assert.strictEqual(reapplyProblem(status), null);
+});
+
+test('withdrawing an offer needs a reason of a sensible length', () => {
+  for (const reason of [undefined, null, '', '   ', 5, ['x'], 'x'.repeat(501)]) {
+    assert.strictEqual(withdrawalReasonProblem(reason).status, 400);
+  }
+  assert.strictEqual(withdrawalReasonProblem(' The project was cancelled. '), null);
 });
 
 const employer = { id: '1', auth_subject: 'did:privy:employer' };

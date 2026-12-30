@@ -181,7 +181,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 042)
+- SQL files in `server/migrations/` (001 through 043)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -340,6 +340,10 @@ forms do not offer a choice.
      `matches`, `differs` or `unchecked`; the contract is recorded either way, and `unchecked` must
      never be shown as a match. Needs `FACTORY_ADDRESS`; keep replaced factories in that list
    - Worker signs contract on-chain
+   - Until it is funded, the employer (not the recruiter) can withdraw a signed offer with a reason
+     the worker sees: status `withdrawn`, through its own route (#64). `signed_offers` keeps the
+     row, and the worker may apply again. If it was funded anyway, the contract is still recorded,
+     with `offer_withdrawn_at` set
 
 6. **Job Status Transitions**:
    - `active` → stays active until all positions have deployed contracts

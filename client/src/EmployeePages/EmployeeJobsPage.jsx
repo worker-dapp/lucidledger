@@ -185,7 +185,7 @@ const EmployeeJobsPageInner = () => {
           }));
       }
       
-      const visibleJobs = (data || []).filter(job => !['signed', 'deployed', 'declined', 'completed'].includes(job.application_status));
+      const visibleJobs = (data || []).filter(job => !['signed', 'deployed', 'declined', 'withdrawn', 'completed'].includes(job.application_status));
       setJobs(visibleJobs);
       if (visibleJobs.length > 0) {
         setSelectedJob(visibleJobs[0]);

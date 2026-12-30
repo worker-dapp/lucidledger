@@ -212,7 +212,9 @@ class DeployedContractController {
 
       const deployedContract = await sequelize.transaction(async (transaction) => {
         const application = await JobApplication.findOne({
-          where: { job_posting_id, employee_id, application_status: 'signed' },
+          // An offer withdrawn while its contract was being funded still counts: the money is
+          // already locked in it, so it must be on record (#61). It is flagged below.
+          where: { job_posting_id, employee_id, application_status: ['signed', 'withdrawn'] },
           transaction,
           lock: transaction.LOCK.UPDATE
         });
@@ -225,6 +227,7 @@ class DeployedContractController {
         }
         createPayload.signed_offer_id = application.signed_offer_id;
         createPayload.terms_check = 'unchecked'; // until checkRecordedContract below
+        createPayload.offer_withdrawn_at = application.withdrawn_at;
         // The terms on record are the signed ones, not what the request says.
         const signedOffer = application.signed_offer_id
           ? await SignedOffer.findByPk(application.signed_offer_id, { transaction })
@@ -252,7 +255,7 @@ class DeployedContractController {
         actorId: employer_id,
         actorName: null,
         actionType: 'contract_deployed',
-        actionDescription: `Contract deployed for "${jobTitleForLog}" — ${deployedContract.contract_address} (${deployedContract.payment_amount} ${deployedContract.payment_currency || 'USDC'})`,
+        actionDescription: `Contract deployed for "${jobTitleForLog}" — ${deployedContract.contract_address} (${deployedContract.payment_amount} ${deployedContract.payment_currency || 'USDC'})${deployedContract.offer_withdrawn_at ? ', after the offer was withdrawn' : ''}`,
         entityType: 'deployed_contract',
         entityId: deployedContract.id,
         entityIdentifier: jobTitleForLog,
@@ -548,7 +551,7 @@ class DeployedContractController {
             where: {
               job_posting_id: deployedContract.job_posting_id,
               employee_id: deployedContract.employee_id,
-              application_status: { [Op.notIn]: ['completed', 'declined', 'rejected'] },
+              application_status: { [Op.notIn]: ['completed', 'declined', 'rejected', 'withdrawn'] },
             },
           }
         );

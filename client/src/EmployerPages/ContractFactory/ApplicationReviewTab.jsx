@@ -8,6 +8,7 @@ const statusBadgeStyles = {
   signed: "bg-purple-100 text-purple-800",
   rejected: "bg-red-100 text-red-800",
   declined: "bg-amber-100 text-amber-800",
+  withdrawn: "bg-orange-100 text-orange-800",
   deployed: "bg-gray-100 text-gray-700",
 };
 
@@ -17,6 +18,7 @@ const statusDisplayLabels = {
   signed: "Signed",
   rejected: "Rejected",
   declined: "Declined by worker",
+  withdrawn: "Offer withdrawn",
   deployed: "Deployed",
 };
 
@@ -35,7 +37,7 @@ const ApplicationReviewTab = ({ employerId }) => {
   const isAllView = statusFilter === "all";
 
   const isPendingStatus = (status) => !status || status === "pending";
-  const isArchivedStatus = (status) => status === "rejected" || status === "declined" || status === "deployed";
+  const isArchivedStatus = (status) => status === "rejected" || status === "declined" || status === "withdrawn" || status === "deployed";
 
   const fetchApplications = async () => {
     if (!employerId) {
@@ -184,7 +186,7 @@ const ApplicationReviewTab = ({ employerId }) => {
           <p className="text-sm text-gray-500">Review applications and issue offers.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {["all", "pending", "accepted", "signed", "rejected", "declined"].map((status) => (
+          {["all", "pending", "accepted", "signed", "rejected", "declined", "withdrawn"].map((status) => (
             <button
               key={status}
               onClick={() => setStatusFilter(status)}
@@ -355,6 +357,13 @@ const ApplicationReviewTab = ({ employerId }) => {
                   {statusDisplayLabels[selectedApplication.application_status || "pending"] || selectedApplication.application_status || "pending"}
                 </span>
               </div>
+
+              {selectedApplication.application_status === "withdrawn" && (
+                <div className="bg-orange-50 border border-orange-200 rounded-lg p-3 text-sm text-orange-900 break-words">
+                  <strong>Offer withdrawn by the employer on {formatDate(selectedApplication.withdrawn_at)}.</strong>{" "}
+                  Reason: {selectedApplication.withdrawal_reason}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm text-gray-600">
                 <div>

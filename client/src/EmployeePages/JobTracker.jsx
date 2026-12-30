@@ -16,8 +16,15 @@ import QrClockModal from "./QrClockModal";
 const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.blockscout.com";
 
 // What ContractCheck needs from a contract, kept apart from the job's own id.
-const checkOf = ({ id, signed_offer_id, terms_check, terms_check_details }) =>
-  ({ id, signed_offer_id, terms_check, terms_check_details });
+const checkOf = ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at }) =>
+  ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at });
+
+const CLOSED = {
+  refunded: { short: "Refunded", long: "Refunded to Employer", style: "bg-orange-100 text-orange-800" },
+  terminated: { short: "Terminated", long: "Terminated", style: "bg-red-100 text-red-800" },
+  withdrawn: { short: "Offer Withdrawn", long: "Offer Withdrawn", style: "bg-orange-100 text-orange-800" },
+};
+const RECENT_MS = 14 * 24 * 60 * 60 * 1000;
 
 const TxRow = ({ tx, formatDate, basescanUrl }) => (
   <div className="p-4 hover:bg-gray-50 transition-all">
@@ -134,6 +141,21 @@ const JobTrackerInner = () => {
           source: "application"
         }));
 
+      // Offers the worker signed and the employer then withdrew. Nothing was funded.
+      const withdrawnOffers = applicationsData
+        .filter(app => app.application_status === "withdrawn")
+        .map(app => ({
+          ...app.job,
+          application_status: "withdrawn",
+          application_id: app.id,
+          payment_amount: app.contract_snapshot?.salary,
+          payment_currency: app.contract_snapshot?.currency,
+          contract_snapshot: app.contract_snapshot,
+          withdrawal_reason: app.withdrawal_reason,
+          closed_at: app.withdrawn_at,
+          source: "withdrawn_offer"
+        }));
+
       // Fetch deployed contracts from deployed_contracts table
       const deployedResponse = await apiService.getDeployedContractsByEmployee(employeeData.id);
       const deployedData = deployedResponse.data || [];
@@ -215,7 +237,7 @@ const JobTrackerInner = () => {
 
       setOpenContracts([...pendingContracts, ...activeContracts]);
       setCompletedContracts(completed);
-      setClosedContracts(closed);
+      setClosedContracts([...withdrawnOffers, ...closed]);
       setDisputedContracts(disputed);
     } catch (err) {
       console.error("Error fetching contracts:", err);
@@ -452,6 +474,14 @@ const JobTrackerInner = () => {
             </div>
           )}
 
+          {/* There are no notifications yet, so say it where the worker lands. */}
+          {closedContracts.some((c) => c.application_status === "withdrawn" && Date.now() - new Date(c.closed_at) < RECENT_MS) && (
+            <div className="mb-6 rounded-xl p-4 bg-orange-50 border border-orange-200 text-orange-900 text-sm">
+              <strong>An employer withdrew an offer you signed.</strong>{" "}
+              <button onClick={() => setActiveTab("closed")} className="font-semibold underline">See why</button>
+            </div>
+          )}
+
           {/* Contracts & Earnings Section */}
           <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 md:p-8 mb-8">
             <h2 className="text-2xl font-bold text-[#0D3B66] mb-6">Contracts & Earnings</h2>
@@ -651,10 +681,11 @@ const JobTrackerInner = () => {
                   <div className="max-h-[520px] overflow-y-auto divide-y divide-gray-100">
                     {closedContracts.map(contract => (
                       <button
-                        key={contract.deployed_contract_id}
+                        key={contract.deployed_contract_id || `offer-${contract.application_id}`}
                         onClick={() => setSelectedContract(contract)}
                         className={`w-full text-left p-4 hover:bg-gray-50 transition-all ${
-                          selectedContract?.deployed_contract_id === contract.deployed_contract_id
+                          selectedContract?.deployed_contract_id === contract.deployed_contract_id &&
+                          selectedContract?.application_id === contract.application_id
                             ? "bg-[#FFF9F2]" : "bg-white"
                         }`}
                       >
@@ -663,12 +694,8 @@ const JobTrackerInner = () => {
                             <h3 className="text-sm font-semibold text-[#0D3B66]">{contract.title}</h3>
                             <p className="text-xs text-gray-500">{contract.company_name || contract.employer_name}</p>
                           </div>
-                          <span className={`px-2 py-1 rounded-full text-[10px] font-semibold ${
-                            contract.application_status === "refunded"
-                              ? "bg-orange-100 text-orange-800"
-                              : "bg-red-100 text-red-800"
-                          }`}>
-                            {contract.application_status === "refunded" ? "Refunded" : "Terminated"}
+                          <span className={`px-2 py-1 rounded-full text-[10px] font-semibold ${CLOSED[contract.application_status].style}`}>
+                            {CLOSED[contract.application_status].short}
                           </span>
                         </div>
                         <div className="mt-2 text-xs text-gray-400">
@@ -688,21 +715,30 @@ const JobTrackerInner = () => {
                             <h3 className="text-xl font-bold text-[#0D3B66]">{selectedContract.title}</h3>
                             <p className="text-sm text-gray-500">{selectedContract.company_name || selectedContract.employer_name}</p>
                           </div>
-                          <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                            selectedContract.application_status === "refunded"
-                              ? "bg-orange-100 text-orange-800"
-                              : "bg-red-100 text-red-800"
-                          }`}>
-                            {selectedContract.application_status === "refunded" ? "Refunded to Employer" : "Terminated"}
+                          <span className={`px-3 py-1 rounded-full text-xs font-semibold ${CLOSED[selectedContract.application_status]?.style || ""}`}>
+                            {CLOSED[selectedContract.application_status]?.long}
                           </span>
                         </div>
                       </div>
 
                       {/* No Payment Notice */}
                       <div className="bg-orange-50 border border-orange-200 rounded-lg p-4">
-                        <p className="text-sm text-orange-800">
-                          <strong>No payment received.</strong> This contract was {selectedContract.application_status === "refunded" ? "refunded to the employer" : "terminated"} and no funds were released to you.
-                        </p>
+                        {selectedContract.application_status === "withdrawn" ? (
+                          <div className="text-sm text-orange-800 space-y-2 break-words">
+                            <p>
+                              <strong>The employer withdrew this offer after you signed it.</strong> No contract was
+                              funded, so there is no job to start.
+                            </p>
+                            <p><strong>Their reason:</strong> {selectedContract.withdrawal_reason}</p>
+                            {selectedContract.status === "active" && (
+                              <p>This job is still open, so you can apply again from Job Search.</p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-sm text-orange-800">
+                            <strong>No payment received.</strong> This contract was {selectedContract.application_status === "refunded" ? "refunded to the employer" : "terminated"} and no funds were released to you.
+                          </p>
+                        )}
                       </div>
 
                       {selectedContract.check && (
@@ -717,7 +753,9 @@ const JobTrackerInner = () => {
                           </p>
                         </div>
                         <div className="bg-gray-50 p-4 rounded-lg">
-                          <p className="text-xs font-semibold text-gray-500 mb-1">Closed Date</p>
+                          <p className="text-xs font-semibold text-gray-500 mb-1">
+                            {selectedContract.application_status === "withdrawn" ? "Withdrawn On" : "Closed Date"}
+                          </p>
                           <p className="text-sm text-gray-700">{formatDate(selectedContract.closed_at)}</p>
                         </div>
                       </div>
@@ -730,7 +768,7 @@ const JobTrackerInner = () => {
                       )}
 
                       {/* Terms at Signing — immutable snapshot */}
-                      {selectedContract.source === "deployed_contract" && (
+                      {["deployed_contract", "withdrawn_offer"].includes(selectedContract.source) && (
                         <div className="border border-gray-200 rounded-lg overflow-hidden">
                           <div className="bg-gray-100 px-4 py-2 flex items-center justify-between">
                             <h4 className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Terms at Signing</h4>

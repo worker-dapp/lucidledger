@@ -66,6 +66,15 @@ const JobApplication = sequelize.define('JobApplication', {
   signed_offer_id: {
     type: DataTypes.BIGINT,
     allowNull: true
+  },
+  // Set together when the employer withdraws a signed offer. The worker sees the reason.
+  withdrawn_at: {
+    type: DataTypes.DATE,
+    allowNull: true
+  },
+  withdrawal_reason: {
+    type: DataTypes.TEXT,
+    allowNull: true
   }
 }, {
   tableName: 'job_applications',

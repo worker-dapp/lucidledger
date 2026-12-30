@@ -10,6 +10,7 @@ import {
 import { TxSteps, checkAAConfiguration, parseAAError } from "../../contracts/aaClient";
 import { useAuth } from "../../hooks/useAuth";
 import ContractCheck from "../../components/ContractCheck";
+import WithdrawOfferModal from "../../components/WithdrawOfferModal";
 import { verificationText } from "../../utils/verification";
 
 const USDC_DECIMALS = 6;
@@ -45,6 +46,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
   const [loading, setLoading] = useState(true);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [message, setMessage] = useState("");
+  const [withdrawing, setWithdrawing] = useState(null); // the application whose offer is being withdrawn
   const [deploymentStep, setDeploymentStep] = useState(TxSteps.IDLE);
   const [deploymentMessage, setDeploymentMessage] = useState("");
   const [deploymentError, setDeploymentError] = useState("");
@@ -102,6 +104,13 @@ const AwaitingDeploymentTab = ({ employerId }) => {
       }
       return next;
     });
+  };
+
+  const handleWithdrawn = async (text) => {
+    setSelectedIds((prev) => new Set([...prev].filter((id) => id !== withdrawing.id)));
+    setWithdrawing(null);
+    await fetchSignedApplications();
+    setMessage(text);
   };
 
   const deployable = applications.filter((app) => !deploymentProblem(app.signed_terms));
@@ -445,6 +454,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
                 <th className="text-left font-medium px-6 py-3">Signed</th>
                 <th className="text-left font-medium px-6 py-3">Signed Pay</th>
                 <th className="text-left font-medium px-6 py-3">Wallet</th>
+                <th className="px-6 py-3"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -498,12 +508,21 @@ const AwaitingDeploymentTab = ({ employerId }) => {
                         </span>
                       )}
                     </td>
+                    <td className="px-6 py-4 text-right">
+                      <button
+                        onClick={() => setWithdrawing(application)}
+                        disabled={currentDeployingId !== null}
+                        className="text-xs font-semibold text-red-600 hover:underline whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        Withdraw offer
+                      </button>
+                    </td>
                   </tr>
                 );
               })}
               {applications.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-6 py-6 text-center text-gray-500">
+                  <td colSpan={6} className="px-6 py-6 text-center text-gray-500">
                     No signed contracts awaiting deployment.
                   </td>
                 </tr>
@@ -539,6 +558,14 @@ const AwaitingDeploymentTab = ({ employerId }) => {
       </div>
 
       {message && <p className="mt-4 text-sm text-amber-700">{message}</p>}
+
+      {withdrawing && (
+        <WithdrawOfferModal
+          application={withdrawing}
+          onClose={() => setWithdrawing(null)}
+          onWithdrawn={handleWithdrawn}
+        />
+      )}
     </div>
   );
 };

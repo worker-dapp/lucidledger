@@ -360,6 +360,13 @@ class ApiService {
     });
   }
 
+  async withdrawOffer(applicationId, reason) {
+    return this.request(`/job-applications/${applicationId}/withdraw`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  }
+
   async getApplicationsByEmployer(status = null, jobPostingId = null) {
     const params = new URLSearchParams();
     if (status) params.set('status', status);

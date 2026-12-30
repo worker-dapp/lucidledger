@@ -22,9 +22,25 @@ const show = (field, value) => {
   return field === "verification" ? verificationText(value) : value;
 };
 
+const WithdrawnNotice = ({ date, viewer }) => (
+  <div className="mb-2 bg-amber-50 border border-amber-300 rounded-lg p-3 text-sm text-amber-900">
+    <strong>This offer was withdrawn on {new Date(date).toLocaleDateString()}, but the contract was still funded.</strong>{" "}
+    {viewer === "worker"
+      ? "The money is locked in this contract. Check with your employer before you start work."
+      : "The money is locked in this contract, so it stays on record."}
+  </div>
+);
+
+const ContractCheck = ({ contract, viewer }) => (
+  <>
+    {contract.offer_withdrawn_at && <WithdrawnNotice date={contract.offer_withdrawn_at} viewer={viewer} />}
+    <TermsCheck contract={contract} viewer={viewer} />
+  </>
+);
+
 // Whether the contract on the blockchain matches the offer the worker signed, as checked by the
 // server. "Couldn't check" must never look like a match. Give it key={contract id}.
-const ContractCheck = ({ contract, viewer }) => {
+const TermsCheck = ({ contract, viewer }) => {
   const [updated, setUpdated] = useState(null);
   const [checking, setChecking] = useState(false);
   const { terms_check: result, terms_check_details: details } = updated || contract;

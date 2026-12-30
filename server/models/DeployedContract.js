@@ -135,6 +135,11 @@ const DeployedContract = sequelize.define('DeployedContract', {
   terms_checked_at: {
     type: DataTypes.DATE,
     allowNull: true
+  },
+  // Set when the offer had already been withdrawn when this contract was funded.
+  offer_withdrawn_at: {
+    type: DataTypes.DATE,
+    allowNull: true
   }
 }, {
   tableName: 'deployed_contracts',
