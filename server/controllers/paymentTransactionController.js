@@ -1,15 +1,8 @@
 const { PaymentTransaction, DeployedContract, JobPosting, Employer } = require('../models');
 const { Op } = require('sequelize');
 const { scopeToCaller } = require('../middleware/authorize');
-const { pickAllowedFields } = require('../utils/fields');
 
-// deployed_contract_id is excluded: it is set from the contract the route guard authorized,
-// so a caller cannot record a payment against a contract they were not checked against.
-const ALLOWED_PAYMENT_FIELDS = [
-  'amount', 'currency', 'payment_type', 'tx_hash', 'block_number',
-  'from_address', 'to_address', 'status', 'processed_at', 'notes'
-];
-
+// Reading only. Payments are recorded by the server once the blockchain confirms them.
 class PaymentTransactionController {
   // Get payment transactions for an employee (with job context)
   // GET /api/payment-transactions/employee — the calling worker's own payment history.
@@ -66,42 +59,6 @@ class PaymentTransactionController {
       res.status(500).json({
         success: false,
         message: 'Error fetching payment transactions',
-        error: error.message
-      });
-    }
-  }
-  // Create a payment transaction record
-  // Record a payment against a contract the caller is a party to.
-  //
-  // The guard proved that. Previously nothing did: any authenticated caller could write
-  // payment records against any contract, and payment records are what the workforce and
-  // compliance views report as money moved (#152).
-  static async createPaymentTransaction(req, res) {
-    try {
-      const { amount } = req.body;
-
-      if (amount === undefined) {
-        return res.status(400).json({
-          success: false,
-          message: 'amount is required'
-        });
-      }
-
-      const paymentTransaction = await PaymentTransaction.create({
-        ...pickAllowedFields(req.body, ALLOWED_PAYMENT_FIELDS),
-        deployed_contract_id: req.resource.id
-      });
-
-      res.status(201).json({
-        success: true,
-        data: paymentTransaction,
-        message: 'Payment transaction created successfully'
-      });
-    } catch (error) {
-      console.error('Error creating payment transaction:', error);
-      res.status(500).json({
-        success: false,
-        message: 'Error creating payment transaction',
         error: error.message
       });
     }

@@ -244,11 +244,28 @@ class ApiService {
     return this.request(`/deployed-contracts/employee/${employeeId}${params}`);
   }
 
-  async updateDeployedContractStatus(id, status, updates = {}) {
-    return this.request(`/deployed-contracts/${id}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status, ...updates }),
+  // { tx_hash }, or { reason } alone to report a contract that isn't ours.
+  async raiseContractDispute(id, dispute) {
+    return this.request(`/deployed-contracts/${id}/dispute`, {
+      method: 'POST',
+      body: JSON.stringify(dispute),
     });
+  }
+
+  async resolveContractDispute(id, txHash) {
+    return this.request(`/deployed-contracts/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ tx_hash: txHash }),
+    });
+  }
+
+  // Asks the server to look for anything it missed on an unfinished contract.
+  async catchUpContract(id) {
+    return this.request(`/deployed-contracts/${id}/catch-up`, { method: 'POST' });
+  }
+
+  async checkPendingDispute(id) {
+    return this.request(`/deployed-contracts/${id}/check-dispute`, { method: 'POST' });
   }
 
   async checkContractTerms(id) {
@@ -260,6 +277,10 @@ class ApiService {
       method: 'POST',
       body: JSON.stringify(paymentData),
     });
+  }
+
+  async checkPendingPayment(id) {
+    return this.request(`/deployed-contracts/${id}/check-payment`, { method: 'POST' });
   }
 
   async getAllDisputedContracts() {
@@ -289,13 +310,6 @@ class ApiService {
   }
 
   // Payment Transaction API methods
-  async createPaymentTransaction(transactionData) {
-    return this.request('/payment-transactions', {
-      method: 'POST',
-      body: JSON.stringify(transactionData),
-    });
-  }
-
   async getPaymentTransactions(contractId) {
     return this.request(`/payment-transactions?contract_id=${contractId}`);
   }
@@ -460,13 +474,6 @@ class ApiService {
   }
 
   // Dispute History API methods
-  async createDisputeRecord(disputeData) {
-    return this.request('/dispute-history', {
-      method: 'POST',
-      body: JSON.stringify(disputeData),
-    });
-  }
-
   // No argument: the server derives the employer from the verified caller (#152).
   async getDisputesByEmployer() {
     return this.request('/dispute-history/employer');
@@ -474,13 +481,6 @@ class ApiService {
 
   async getDisputesByContract(contractId) {
     return this.request(`/dispute-history/contract/${contractId}`);
-  }
-
-  async updateDisputeRecord(id, disputeData) {
-    return this.request(`/dispute-history/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(disputeData),
-    });
   }
 
   async getAuditLog(params = {}) {

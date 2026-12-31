@@ -1,7 +1,7 @@
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert');
 const { ethers } = require('ethers');
-const { checkContract } = require('./contractCheckService');
+const { checkContract, madeByOurFactory } = require('./contractCheckService');
 const { offerMessage } = require('../utils/offerMessage');
 
 const address = (n) => ethers.getAddress('0x' + String(n).repeat(40));
@@ -84,4 +84,25 @@ test('it tries again when the node is behind', async () => {
   const provider = { getTransactionReceipt: async () => { calls += 1; return calls < 3 ? null : { status: 1, logs: [log()] }; } };
   assert.strictEqual((await check({ provider, tries: 3 })).result, 'matches');
   assert.strictEqual(calls, 3);
+});
+
+// A node that doesn't know the transaction, but can be asked what the factory made.
+const factoryNode = (made) => ({
+  getTransactionReceipt: async () => null,
+  call: async () => ethers.AbiCoder.defaultAbiCoder().encode(['address[]'], [made]),
+  resolveName: async (name) => name
+});
+
+test('our factory is asked directly whether it made a contract', async () => {
+  const ask = (provider) => madeByOurFactory({ contractAddress: CONTRACT.toLowerCase(), employerWallet: EMPLOYER, provider });
+  assert.strictEqual(await ask(factoryNode([OTHER, CONTRACT])), true);
+  assert.strictEqual(await ask(factoryNode([OTHER])), false);
+  assert.strictEqual(await ask({ call: async () => { throw new Error('down'); } }), null);
+});
+
+test('a false transaction number does not hide a contract our factory never made', async () => {
+  const result = async (made, settled) => (await check({ provider: factoryNode(made), settled })).result;
+  assert.strictEqual(await result([OTHER], true), 'differs');
+  assert.strictEqual(await result([CONTRACT], true), 'unchecked');
+  assert.strictEqual(await result([OTHER], false), 'unchecked'); // too new to be sure
 });

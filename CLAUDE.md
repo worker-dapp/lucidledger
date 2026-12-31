@@ -181,7 +181,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 043)
+- SQL files in `server/migrations/` (001 through 047)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -340,6 +340,11 @@ forms do not offer a choice.
      `matches`, `differs` or `unchecked`; the contract is recorded either way, and `unchecked` must
      never be shown as a match. Needs `FACTORY_ADDRESS`; keep replaced factories in that list
    - Worker signs contract on-chain
+   - The employer's browser reports only which transaction paid. The server reads the USDC transfer
+     from the contract to the worker (`services/paymentCheckService.js`) and completes the contract
+     only if it finds it. If it can't tell, `pending_payment_tx` is set, the contract stays open,
+     and either side can check again. Never complete a contract on anyone's word, admins included;
+     `utils/contractRules.js` says when a payment may be recorded
    - Until it is funded, the employer (not the recruiter) can withdraw a signed offer with a reason
      the worker sees: status `withdrawn`, through its own route (#64). `signed_offers` keeps the
      row, and the worker may apply again. If it was funded anyway, the contract is still recorded,
@@ -353,10 +358,23 @@ forms do not offer a choice.
 
 ### Dispute Resolution
 
-- Workers or employers can set contract status to `disputed`
+- No route sets a contract's status. The browser reports only a transaction, and the server reads
+  what happened from the blockchain (`services/disputeCheckService.js`): who raised the dispute and
+  why, or how the mediator split the money. Admins can't set an outcome by hand either
+- Routes: `POST /deployed-contracts/:id/dispute` (worker or employer), `/:id/resolve` (assigned
+  mediator), `/:id/check-dispute` (anyone on the contract). The status, dispute, payment and refund
+  records and application are written together. Dispute and payment records have no write routes
+- If the server can't tell, `pending_dispute_tx` is set, nothing else changes, and anyone on the
+  contract can check again
+- Catching up: when a page opens an unfinished contract it calls `POST /deployed-contracts/:id/catch-up`,
+  which finds anything we were never told about (`services/missedEventService.js`) and records it
+  through the same steps (`services/contractRecorder.js`). If it can't tell, nothing changes. The
+  blockchain node limits requests per second, so ask it one question at a time
+- `cancel_tx_hash` is set when the employer took the money back without a dispute (`refunded`)
+- Otherwise `refunded` means the mediator gave the worker nothing; any payment to the worker is `completed`
+- A contract our factory didn't create isn't trusted to report its own events. The worker sees a
+  warning and can report it with a reason alone (the money isn't frozen), and admins see it listed
 - Admin assigns mediator to disputed contract (conflict-of-interest check enforced)
-- Mediator can resolve (complete or terminate contract)
-- Dispute history recorded in `dispute_history` table
 - Frontend: Worker raises disputes from JobTracker, employer views in Dispute page
 - Mediator resolves via `/resolve-disputes`
 

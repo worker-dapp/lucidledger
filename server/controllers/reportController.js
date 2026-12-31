@@ -54,7 +54,6 @@ exports.exportWorkforceSummary = async (req, res) => {
       contract_status:     c.status,
       payment_amount:      c.payment_amount,
       payment_currency:    c.payment_currency || 'USDC',
-      verification_status: c.verification_status || '',
       contract_address:    c.contract_address,
       contract_url:        c.contract_address && !c.contract_address.startsWith('0x000000')
                              ? `${BASESCAN_URL}/address/${c.contract_address}`
@@ -62,7 +61,7 @@ exports.exportWorkforceSummary = async (req, res) => {
       deployed_at:         c.created_at ? new Date(c.created_at).toISOString() : '',
     }));
 
-    const fields = ['worker_name','email','job_title','location','job_type','contract_status','payment_amount','payment_currency','verification_status','contract_address','contract_url','deployed_at'];
+    const fields = ['worker_name','email','job_title','location','job_type','contract_status','payment_amount','payment_currency','contract_address','contract_url','deployed_at'];
     const csv = parse(rows, { fields });
     const date = new Date().toISOString().split('T')[0];
     sendCsv(res, csv, `workforce_summary_${date}.csv`);

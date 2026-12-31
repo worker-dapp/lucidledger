@@ -14,9 +14,6 @@ const onNamedContract = (from, paramName) =>
 router.get('/', verifyToken, onNamedContract('query', 'contract_id'),
   PaymentTransactionController.getPaymentTransactionsByContract);
 
-router.post('/', verifyToken, onNamedContract('body', 'deployed_contract_id'),
-  PaymentTransactionController.createPaymentTransaction);
-
 // "All pending payments" cannot be scoped to a caller — that is the question it answers.
 // An operations endpoint, so admin only.
 router.get('/pending', verifyToken, authorize('admin'),

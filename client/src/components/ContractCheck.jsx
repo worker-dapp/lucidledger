@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AlertTriangle, CheckCircle, HelpCircle } from "lucide-react";
 import apiService from "../services/api";
 import { verificationText } from "../utils/verification";
+import { notGenuine } from "../utils/terms";
 
 const LABELS = {
   pay: "Pay (USDC)",
@@ -15,6 +16,12 @@ const ADVICE = {
   worker: "Ask your employer about this before you start work. You can also raise a dispute.",
   employer: "The worker sees this warning too. Please contact them and support to put it right.",
   mediator: "Take this into account when deciding the dispute.",
+};
+
+const NOT_GENUINE_ADVICE = {
+  worker: "Please contact us before you do any more work, and keep your messages and records. The button to report this contract is with its details.",
+  employer: "The worker sees a warning about this too. If you think this is a mistake, please contact support.",
+  mediator: "Don't rely on what this contract shows on the blockchain.",
 };
 
 const show = (field, value) => {
@@ -71,29 +78,41 @@ const TermsCheck = ({ contract, viewer }) => {
     );
   }
 
+  if (notGenuine({ terms_check: result, terms_check_details: details })) {
+    return (
+      <div className="bg-red-50 border-2 border-red-400 rounded-lg p-4 text-sm text-gray-700">
+        <p className="font-semibold text-red-800 text-base flex items-center gap-2">
+          <AlertTriangle className="h-5 w-5 flex-shrink-0" />
+          Warning: this contract may not be genuine
+        </p>
+        <p className="mt-2">
+          It does not appear to have been created through Lucid Ledger, so we can't confirm that{" "}
+          {viewer === "worker" ? "your pay is protected" : "the worker's pay is protected"}.
+        </p>
+        <p className="mt-2">{NOT_GENUINE_ADVICE[viewer]}</p>
+      </div>
+    );
+  }
+
   if (result === "differs") {
-    const terms = (details?.differences || []).filter(({ field }) => field !== "contract");
+    const terms = details?.differences || [];
     return (
       <div className="bg-red-50 border-2 border-red-400 rounded-lg p-4 text-sm text-gray-700">
         <p className="font-semibold text-red-800 text-base flex items-center gap-2">
           <AlertTriangle className="h-5 w-5 flex-shrink-0" />
           This contract does not match the signed offer
         </p>
-        {terms.length > 0 ? (
-          <dl className="mt-3 space-y-2">
-            {terms.map(({ field, signed, actual }) => (
-              <div key={field} className="bg-white border border-red-200 rounded-lg p-3">
-                <dt className="font-semibold text-[#0D3B66]">{LABELS[field] || field}</dt>
-                <dd className="mt-1 break-all"><span className="text-gray-500">Signed: </span>{show(field, signed)}</dd>
-                <dd className="mt-1 break-all font-semibold">
-                  <span className="font-normal text-gray-500">In the contract: </span>{show(field, actual)}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        ) : (
-          <p className="mt-2">We found no record that this contract was created through Lucid Ledger.</p>
-        )}
+        <dl className="mt-3 space-y-2">
+          {terms.map(({ field, signed, actual }) => (
+            <div key={field} className="bg-white border border-red-200 rounded-lg p-3">
+              <dt className="font-semibold text-[#0D3B66]">{LABELS[field] || field}</dt>
+              <dd className="mt-1 break-all"><span className="text-gray-500">Signed: </span>{show(field, signed)}</dd>
+              <dd className="mt-1 break-all font-semibold">
+                <span className="font-normal text-gray-500">In the contract: </span>{show(field, actual)}
+              </dd>
+            </div>
+          ))}
+        </dl>
         <p className="mt-3">{ADVICE[viewer]}</p>
       </div>
     );

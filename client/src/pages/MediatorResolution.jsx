@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import apiService from "../services/api";
 import ContractCheck from "../components/ContractCheck";
+import PendingNotice from "../components/PendingNotice";
 import {
   getContractState,
   resolveDispute,
@@ -19,6 +20,7 @@ import {
 } from "../contracts/workContractInteractions";
 import { TxSteps, parseAAError } from "../contracts/aaClient";
 import { useAuth } from "../hooks/useAuth";
+import { recordWithRetry } from "../utils/record";
 import LogoutButton from "../components/LogoutButton";
 
 const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.blockscout.com";
@@ -112,6 +114,22 @@ const MediatorResolution = () => {
       .finally(() => setPresenceEventsLoading(false));
   }, [selectedContract?.id, selectedContract?.jobPosting?.selected_oracles, selectedContract?.selected_oracles]);
 
+  // Our record can be behind the blockchain, for example if a browser closed right after deciding.
+  useEffect(() => {
+    if (!selectedContract?.id) return undefined;
+    let left = false;
+    const { id } = selectedContract;
+    apiService.catchUpContract(id).then(({ data }) => {
+      if (data.result !== "updated") return;
+      setDisputedContracts((current) => current.filter((c) => c.id !== id));
+      if (left) return;
+      setSelectedContract(null);
+      setMessage(`This dispute was already decided, so we updated our record from the blockchain. The contract is now ${data.contract.status}.`);
+    }).catch((error) => console.error("Couldn't check for missed changes:", error));
+    return () => { left = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once each time a contract is opened
+  }, [selectedContract?.id]);
+
   // Fetch blockchain state for selected contract
   useEffect(() => {
     const fetchBlockchainState = async () => {
@@ -138,6 +156,19 @@ const MediatorResolution = () => {
     fetchBlockchainState();
   }, [selectedContract?.contract_address]);
 
+  const showResult = ({ contract: { status, pending_dispute_tx } }) => {
+    const update = (contract) => ({ ...contract, status, pending_dispute_tx });
+    setSelectedContract((current) => current && update(current));
+    setDisputedContracts((current) => current.map((c) => (c.id === selectedContract.id ? update(c) : c)));
+  };
+  // Only refreshes the page, so a failure must not replace the message shown.
+  const refreshState = () =>
+    getContractState(selectedContract.contract_address).then(setBlockchainState).catch(() => {});
+  const removeSelected = () => {
+    setDisputedContracts((current) => current.filter((c) => c.id !== selectedContract.id));
+    setSelectedContract(null);
+  };
+
   const handleResolve = async () => {
     if (!selectedContract?.contract_address || !smartWalletClient || !smartWalletAddress) return;
 
@@ -146,106 +177,37 @@ const MediatorResolution = () => {
     setTxStep(TxSteps.IDLE);
 
     const pct = Number(workerPercentage);
-    const escrow = parseFloat(blockchainState?.balance || selectedContract.payment_amount || 0);
-    const workerAmount = ((escrow * pct) / 100).toFixed(2);
-    const employerAmount = (escrow - parseFloat(workerAmount)).toFixed(2);
 
     try {
-      // For mock contracts, just update the database
-      const isMockContract = selectedContract.contract_address.startsWith("0x000000");
-      let txHash = null;
+      const result = await resolveDispute({
+        user,
+        smartWalletClient,
+        contractAddress: selectedContract.contract_address,
+        workerPercentage: pct,
+        onStatusChange: handleTxStatusChange,
+      });
 
-      if (!isMockContract) {
-        const result = await resolveDispute({
-          user,
-          smartWalletClient,
-          contractAddress: selectedContract.contract_address,
-          workerPercentage: pct,
-          onStatusChange: handleTxStatusChange,
-        });
-        txHash = result.txHash;
-        const summary = pct === 100
-          ? "Worker received full payment."
-          : pct === 0
-          ? "Employer received full refund."
-          : `Worker: ${workerAmount} USDC / Employer: ${employerAmount} USDC.`;
-        setMessage(`Dispute resolved (gas-free)! ${summary} View on-chain: ${result.basescanUrl}`);
-      } else {
-        setMessage(`Dispute resolved (mock contract)! Worker: ${workerAmount} USDC / Employer: ${employerAmount} USDC.`);
-      }
-
-      // Update database status. This route also closes the worker's application so they
-      // can re-apply, and the server sets verification_status from the outcome (#166).
-      await apiService.updateDeployedContractStatus(
-        selectedContract.id,
-        pct > 0 ? "completed" : "terminated"
-      );
-
-      // Record payment transaction so worker earnings update
-      if (pct > 0) {
-        try {
-          await apiService.createPaymentTransaction({
-            deployed_contract_id: selectedContract.id,
-            amount: workerAmount,
-            currency: selectedContract.payment_currency || "USDC",
-            payment_type: "final",
-            status: "completed",
-            tx_hash: txHash,
-            from_address: selectedContract.contract_address,
-            to_address: selectedContract.employee?.wallet_address,
-            processed_at: new Date().toISOString(),
-          });
-        } catch (err) {
-          console.error("Failed to record payment transaction:", err);
-        }
-      }
-
-      // Record employer refund payment if employer gets something back
-      if (pct < 100) {
-        try {
-          await apiService.createPaymentTransaction({
-            deployed_contract_id: selectedContract.id,
-            amount: employerAmount,
-            currency: selectedContract.payment_currency || "USDC",
-            payment_type: "refund",
-            status: "completed",
-            tx_hash: txHash,
-            from_address: selectedContract.contract_address,
-            to_address: selectedContract.employer?.wallet_address,
-            processed_at: new Date().toISOString(),
-          });
-        } catch (err) {
-          console.error("Failed to record employer refund transaction:", err);
-        }
-      }
-
-      // Update dispute history record with resolution
+      // The server reads the decision from the blockchain, then closes the contract and records
+      // the payment, any refund and the outcome together.
       try {
-        const disputeResponse = await apiService.getDisputesByContract(selectedContract.id);
-        const openDispute = disputeResponse?.data?.find((d) => !d.resolved_at);
-        if (openDispute) {
-          const resolutionLabel = pct === 100 ? "worker_paid" : pct === 0 ? "employer_refunded" : "split";
-          await apiService.updateDisputeRecord(openDispute.id, {
-            resolution: resolutionLabel,
-            resolution_tx_hash: txHash,
-            resolution_notes: `Mediator resolved: worker ${pct}% (${workerAmount} USDC), employer ${100 - pct}% (${employerAmount} USDC).`,
-          });
+        const { data } = await recordWithRetry(() =>
+          apiService.resolveContractDispute(selectedContract.id, result.txHash));
+        if (data.result === "waiting") {
+          setMessage("Your decision was sent and the money has moved. We're waiting to confirm it on the blockchain.");
+          showResult(data);
+          refreshState();
+        } else {
+          setMessage(
+            `Dispute resolved (gas-free)! Worker: ${data.workerAmount} USDC / Employer: ${data.employerAmount} USDC. View on-chain: ${result.basescanUrl}`
+          );
+          removeSelected();
         }
-      } catch (err) {
-        console.error("Failed to update dispute history:", err);
+      } catch (recordError) {
+        refreshState();
+        setMessage(
+          `Error: the money has moved, but your decision wasn't recorded: ${recordError.message} Don't submit it again. Contact support with this transaction: ${result.txHash}`
+        );
       }
-
-      // Refresh blockchain state if real contract
-      if (!isMockContract) {
-        const newState = await getContractState(selectedContract.contract_address);
-        setBlockchainState(newState);
-      }
-
-      // Remove from list
-      setDisputedContracts((prev) =>
-        prev.filter((c) => c.id !== selectedContract.id)
-      );
-      setSelectedContract(null);
     } catch (error) {
       setMessage(`Error: ${parseAAError(error)}`);
     } finally {
@@ -463,6 +425,16 @@ const MediatorResolution = () => {
             ) : (
               <div className="space-y-4">
                 <ContractCheck key={selectedContract.id} contract={selectedContract} viewer="mediator" />
+                <PendingNotice
+                  key={`pending-${selectedContract.id}`}
+                  contract={selectedContract}
+                  viewer="mediator"
+                  onChecked={(text, data) => {
+                    setMessage(text);
+                    if (data.contract.status === "disputed") showResult(data);
+                    else removeSelected();
+                  }}
+                />
                 <div>
                   <p className="text-xs uppercase text-gray-400">Job</p>
                   <p className="font-medium text-[#0D3B66]">
@@ -633,7 +605,7 @@ const MediatorResolution = () => {
 
                     <button
                       onClick={handleResolve}
-                      disabled={resolving || !smartWalletClient || !smartWalletAddress || (blockchainState && blockchainState.state !== ContractState.Disputed)}
+                      disabled={resolving || !smartWalletClient || !smartWalletAddress || !!selectedContract.pending_dispute_tx || (blockchainState && blockchainState.state !== ContractState.Disputed)}
                       className="w-full bg-[#0D3B66] text-white py-3 rounded-lg text-sm font-semibold hover:bg-[#0a2f52] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                     >
                       {resolving ? (

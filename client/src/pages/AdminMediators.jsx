@@ -18,6 +18,7 @@ import {
 import { Link } from "react-router-dom";
 import apiService from "../services/api";
 import { assignMediator } from "../contracts/workContractInteractions";
+import { notGenuine } from "../utils/terms";
 import { parseAAError } from "../contracts/aaClient";
 import { getOnChainAdminAddress } from "../contracts/adminUtils";
 import { useAuth } from "../hooks/useAuth";
@@ -593,10 +594,10 @@ const AdminMediators = () => {
         <div className="mb-8 bg-white rounded-xl border border-gray-200 overflow-hidden">
           <div className="px-6 py-4 border-b border-gray-200">
             <h2 className="text-lg font-semibold text-[#0D3B66]">
-              Assign Mediators to Disputed Contracts
+              Contracts Needing Attention
             </h2>
             <p className="text-sm text-gray-500">
-              {disputedContracts.length} disputed contract(s) awaiting mediator assignment
+              {disputedContracts.length} contract(s) that are disputed or may not be genuine
             </p>
           </div>
 
@@ -610,7 +611,7 @@ const AdminMediators = () => {
           {disputedContracts.length === 0 ? (
             <div className="px-6 py-12 text-center text-gray-500">
               <Shield className="h-12 w-12 text-gray-300 mx-auto mb-3" />
-              <p>No disputed contracts need mediator assignment.</p>
+              <p>No contracts need attention.</p>
             </div>
           ) : (
             <div className="divide-y divide-gray-100">
@@ -631,6 +632,7 @@ const AdminMediators = () => {
                 const assignedMediator = contract.mediator?.email || "Unassigned";
                 const selectedValue = assignmentSelection[contract.id] || "";
                 const isAssigned = !!(contract.mediator_id || contract.mediator?.id);
+                const suspicious = notGenuine(contract);
 
                 return (
                   <div key={contract.id} className="px-6 py-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
@@ -645,8 +647,21 @@ const AdminMediators = () => {
                       <p className="text-xs text-gray-400">
                         Current mediator: {assignedMediator}
                       </p>
+                      {contract.dispute && (
+                        <p className="mt-2 text-sm text-gray-700 break-words">
+                          <strong>{contract.dispute.raised_by_role === "employer" ? "Employer" : "Worker"} wrote:</strong>{" "}
+                          {contract.dispute.reason}
+                        </p>
+                      )}
+                      {suspicious && (
+                        <p className="mt-2 text-sm text-red-800 bg-red-50 border border-red-300 rounded-lg p-2">
+                          <strong>May not be genuine.</strong> Our factory didn't create this contract, so a mediator can't
+                          release its money. {contract.status === "disputed" ? "The worker has reported it. " : ""}
+                          Contact both sides, and consider rejecting the employer, which pauses their jobs.
+                        </p>
+                      )}
                     </div>
-                    <div className="flex flex-col md:flex-row gap-2 md:items-center">
+                    <div className={`${suspicious ? "hidden" : "flex"} flex-col md:flex-row gap-2 md:items-center`}>
                       <select
                         value={selectedValue}
                         disabled={isAssigned}

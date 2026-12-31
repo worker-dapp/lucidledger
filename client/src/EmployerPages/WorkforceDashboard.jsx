@@ -14,6 +14,7 @@ import {
 import { useEmployer } from "../components/EmployerContext";
 import apiService from "../services/api";
 import ContractCheck from "../components/ContractCheck";
+import PendingNotice from "../components/PendingNotice";
 import {
   getContractState,
   approveAndPay,
@@ -25,6 +26,8 @@ import {
 } from "../contracts/workContractInteractions";
 import { TxSteps, parseAAError } from "../contracts/aaClient";
 import { useAuth } from "../hooks/useAuth";
+import { recordWithRetry } from "../utils/record";
+import { isUnfinished } from "../utils/terms";
 
 const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.blockscout.com";
 
@@ -33,12 +36,7 @@ const statusStyles = {
   completed: "bg-gray-100 text-gray-700",
   disputed: "bg-yellow-100 text-yellow-800",
   terminated: "bg-red-100 text-red-700",
-};
-
-const verificationStyles = {
-  pending: "bg-yellow-100 text-yellow-800",
-  verified: "bg-green-100 text-green-700",
-  failed: "bg-red-100 text-red-700",
+  refunded: "bg-orange-100 text-orange-800",
 };
 
 const WorkforceDashboard = () => {
@@ -136,6 +134,24 @@ const WorkforceDashboard = () => {
     fetchDetails();
   }, [selectedContract?.id]);
 
+  // Our record can be behind the blockchain, for example if a browser closed right after paying.
+  useEffect(() => {
+    if (!selectedContract || !isUnfinished(selectedContract)) return undefined;
+    let left = false;
+    const { id } = selectedContract;
+    apiService.catchUpContract(id).then(async ({ data }) => {
+      if (data.result !== "updated") return;
+      fetchContracts();
+      if (left) return;
+      showResult(data);
+      setActionMessage(`Our record of this contract was out of date, so we updated it from the blockchain. It is now ${data.contract.status}.`);
+      const payments = await apiService.getPaymentTransactions(id);
+      if (!left) setPaymentTransactions(payments?.data || []);
+    }).catch((error) => console.error("Couldn't check for missed changes:", error));
+    return () => { left = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once each time a contract is opened
+  }, [selectedContract?.id]);
+
   // Fetch blockchain state when contract is selected
   useEffect(() => {
     const fetchBlockchainState = async () => {
@@ -186,6 +202,15 @@ const WorkforceDashboard = () => {
   }, [selectedContract?.id, selectedContract?.jobPosting?.selected_oracles, selectedContract?.selected_oracles]);
 
 
+  // Update the open contract with what the server found, without reloading its details.
+  const showResult = ({ contract, payment }) => {
+    const { status, pending_payment_tx, pending_dispute_tx } = contract;
+    setSelectedContract((current) => (current?.id === contract.id
+      ? { ...current, status, pending_payment_tx, pending_dispute_tx }
+      : current));
+    if (payment) setPaymentTransactions((current) => [payment, ...current]);
+  };
+
   const handleApproveAndPay = async () => {
     if (!selectedContract?.contract_address || !smartWalletClient || !smartWalletAddress) return;
 
@@ -202,45 +227,34 @@ const WorkforceDashboard = () => {
         onStatusChange: handleTxStatusChange,
       });
 
-      // Step 2: Record payment in database (atomic operation with retry)
-      // This single call updates contract status AND creates payment record
-      const maxRetries = 3;
-      let lastError = null;
-
-      for (let attempt = 1; attempt <= maxRetries; attempt++) {
-        try {
-          await apiService.completeContractWithPayment(selectedContract.id, {
-            tx_hash: result.txHash,
-            amount: blockchainState?.paymentAmount || selectedContract.payment_amount,
-            currency: selectedContract.payment_currency || "USDC",
-          });
-          break; // Success - exit retry loop
-        } catch (apiError) {
-          lastError = apiError;
-          console.error(`Database recording attempt ${attempt} failed:`, apiError);
-          if (attempt < maxRetries) {
-            // Wait before retrying (exponential backoff: 1s, 2s, 4s)
-            await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt - 1)));
-          }
-        }
+      // Step 2: Tell the server which transaction it was. It reads the payment from the
+      // blockchain itself, and completes the contract only if the worker was paid.
+      let recorded = null;
+      let recordError = null;
+      try {
+        recorded = await recordWithRetry(() =>
+          apiService.completeContractWithPayment(selectedContract.id, { tx_hash: result.txHash }));
+      } catch (apiError) {
+        recordError = apiError;
       }
 
-      if (lastError) {
-        // On-chain payment succeeded but database recording failed after all retries
-        console.error("Failed to record payment after retries:", lastError);
+      if (!recorded) {
         setActionMessage(
-          `Payment sent on-chain but recording failed. Transaction: ${result.txHash}. Please contact support.`
+          `Error: the payment was sent but not recorded: ${recordError.message} Don't pay again. Contact support with this transaction: ${result.txHash}`
         );
+      } else if (recorded.data.result === "waiting") {
+        setActionMessage("Payment sent. We're waiting to confirm it on the blockchain.");
       } else {
         setActionMessage(`Payment released (gas-free)! View on-chain: ${result.basescanUrl}`);
       }
 
       // Refresh blockchain state
-      const newState = await getContractState(selectedContract.contract_address);
-      setBlockchainState(newState);
+      getContractState(selectedContract.contract_address).then(setBlockchainState).catch(() => {});
 
-      // Refresh contracts list so the completed contract moves to the correct tab
-      setSelectedContract(null);
+      // The money has left, so there is nothing more to approve or dispute here. Keep the contract
+      // selected, or the message above would disappear with it.
+      setPermissions((current) => current && { ...current, canApprove: false, canDispute: false });
+      if (recorded) showResult(recorded.data);
       fetchContracts();
     } catch (error) {
       setActionMessage(`Error: ${parseAAError(error)}`);
@@ -266,31 +280,25 @@ const WorkforceDashboard = () => {
         onStatusChange: handleTxStatusChange,
       });
 
-      // Update database status
-      await apiService.updateDeployedContractStatus(selectedContract.id, "disputed");
-
-      // Create dispute history record for compliance tracking
-      try {
-        // raised_by_* is no longer sent: the server derives which party raised the
-        // dispute from the contract and the verified caller (#152).
-        await apiService.createDisputeRecord({
-          deployed_contract_id: selectedContract.id,
-          reason: disputeReason,
-        });
-      } catch (err) {
-        console.error("Failed to create dispute history record:", err);
-      }
-
-      setActionMessage(`Dispute raised (gas-free). Funds frozen. View on-chain: ${result.basescanUrl}`);
       setShowDisputeModal(false);
       setDisputeReason("");
+      setPermissions((current) => current && { ...current, canApprove: false, canDispute: false });
 
-      // Refresh blockchain state
-      const newState = await getContractState(selectedContract.contract_address);
-      setBlockchainState(newState);
+      // The server reads the dispute from the blockchain itself.
+      try {
+        const { data } = await recordWithRetry(() =>
+          apiService.raiseContractDispute(selectedContract.id, { tx_hash: result.txHash }));
+        showResult(data);
+        setActionMessage(data.result === "waiting"
+          ? "Dispute raised and money frozen. We're waiting to confirm it on the blockchain."
+          : `Dispute raised (gas-free). Funds frozen. View on-chain: ${result.basescanUrl}`);
+      } catch (recordError) {
+        setActionMessage(
+          `Error: the dispute was raised and the money is frozen, but it wasn't recorded: ${recordError.message} Contact support with this transaction: ${result.txHash}`
+        );
+      }
 
-      // Refresh contracts list so the disputed contract moves to the correct tab
-      setSelectedContract(null);
+      getContractState(selectedContract.contract_address).then(setBlockchainState).catch(() => {});
       fetchContracts();
     } catch (error) {
       setActionMessage(`Error: ${parseAAError(error)}`);
@@ -346,9 +354,8 @@ const WorkforceDashboard = () => {
 
   const metrics = useMemo(() => {
     const total = contracts.length;
-    const verifiedCount = contracts.filter((c) => c.verification_status === "verified").length;
     const pendingPayments = contracts.filter((c) => c.next_payment_date).length;
-    return { total, verifiedCount, pendingPayments };
+    return { total, pendingPayments };
   }, [contracts]);
 
   const formatCurrency = (amount, currency) => {
@@ -382,22 +389,13 @@ const WorkforceDashboard = () => {
 
   return (
     <main className="container mx-auto">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
           <div className="bg-white rounded-xl border border-gray-200 p-5">
             <div className="flex items-center gap-3">
               <Users className="h-6 w-6 text-[#0D3B66]" />
               <div>
                 <p className="text-sm text-gray-500">Active Contracts</p>
                 <p className="text-2xl font-semibold text-[#0D3B66]">{metrics.total}</p>
-              </div>
-            </div>
-          </div>
-          <div className="bg-white rounded-xl border border-gray-200 p-5">
-            <div className="flex items-center gap-3">
-              <CheckCircle className="h-6 w-6 text-green-600" />
-              <div>
-                <p className="text-sm text-gray-500">Verified Workers</p>
-                <p className="text-2xl font-semibold text-[#0D3B66]">{metrics.verifiedCount}</p>
               </div>
             </div>
           </div>
@@ -419,7 +417,7 @@ const WorkforceDashboard = () => {
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
           >
-            {["all", "active", "completed", "disputed", "terminated"].map((status) => (
+            {["all", "active", "completed", "disputed", "refunded", "terminated"].map((status) => (
               <option key={status} value={status}>
                 {status === "all" ? "All Contracts" : status.charAt(0).toUpperCase() + status.slice(1)}
               </option>
@@ -427,7 +425,7 @@ const WorkforceDashboard = () => {
           </select>
           {/* Desktop: pill buttons */}
           <div className="hidden md:flex items-center gap-3">
-            {["all", "active", "completed", "disputed", "terminated"].map((status) => (
+            {["all", "active", "completed", "disputed", "refunded", "terminated"].map((status) => (
               <button
                 key={status}
                 onClick={() => setStatusFilter(status)}
@@ -476,7 +474,6 @@ const WorkforceDashboard = () => {
                     <th className="text-left font-medium px-6 py-3">Worker</th>
                     <th className="text-left font-medium px-6 py-3">Role</th>
                     <th className="text-left font-medium px-6 py-3">Status</th>
-                    <th className="text-left font-medium px-6 py-3">Verification</th>
                     <th className="text-left font-medium px-6 py-3">On-Chain</th>
                   </tr>
                 </thead>
@@ -511,11 +508,6 @@ const WorkforceDashboard = () => {
                           )}
                         </td>
                         <td className="px-6 py-4">
-                          <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${verificationStyles[contract.verification_status] || "bg-gray-100 text-gray-600"}`}>
-                            {contract.verification_status}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4">
                           {hasRealContract ? (
                             <a
                               href={`${BASESCAN_URL}/address/${contract.contract_address}`}
@@ -536,7 +528,7 @@ const WorkforceDashboard = () => {
                   })}
                   {filteredContracts.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="px-6 py-6 text-center text-gray-500">
+                      <td colSpan={4} className="px-6 py-6 text-center text-gray-500">
                         No contracts found for this filter.
                       </td>
                     </tr>
@@ -551,8 +543,14 @@ const WorkforceDashboard = () => {
             {!selectedContract && <p className="text-sm text-gray-500">Select a contract to view details.</p>}
             {selectedContract && (
               <>
-                <div className="mb-4">
+                <div className="mb-4 space-y-2">
                   <ContractCheck key={selectedContract.id} contract={selectedContract} viewer="employer" />
+                  <PendingNotice
+                    key={`pending-${selectedContract.id}`}
+                    contract={selectedContract}
+                    viewer="employer"
+                    onChecked={(message, data) => { setActionMessage(message); showResult(data); fetchContracts(); }}
+                  />
                 </div>
                 <div className="space-y-3 text-sm text-gray-700">
                   <div>
@@ -926,7 +924,7 @@ const WorkforceDashboard = () => {
 
               <div className="mb-4">
                 <p className="text-sm text-gray-600 mb-2">
-                  Raising a dispute will freeze the escrowed funds until a neutral mediator resolves the issue.
+                  Raising a dispute will freeze the escrowed funds until a neutral mediator decides how they are split. Their decision is final.
                 </p>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Reason for dispute *

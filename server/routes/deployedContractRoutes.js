@@ -1,5 +1,6 @@
 const express = require('express');
 const DeployedContractController = require('../controllers/deployedContractController');
+const ContractDisputeController = require('../controllers/contractDisputeController');
 const { DeployedContract } = require('../models');
 const { verifyToken, verifyAdmin, requireApprovedEmployer } = require('../middleware/authMiddleware');
 const { authorize, declarePolicy } = require('../middleware/authorize');
@@ -26,10 +27,21 @@ router.post('/', verifyToken, requireApprovedEmployer, declarePolicy('ownerFromC
 
 router.patch('/:id/mediator', verifyToken, verifyAdmin, DeployedContractController.assignMediatorToDeployedContract);
 
-// The guard admits any party to the contract; the handler decides which statuses each may set.
-router.patch('/:id/status', verifyToken,
+// Disputes. No one sets a contract's status directly: these say which transaction to look at, and
+// the server records what it finds. Admins can look again, but not raise or resolve.
+router.post('/:id/dispute', verifyToken,
+  authorize('contractParty', { model: DeployedContract, allowAdmin: false }),
+  ContractDisputeController.raiseDispute);
+router.post('/:id/resolve', verifyToken,
+  authorize('contractParty', { model: DeployedContract, allowAdmin: false }),
+  ContractDisputeController.resolveDispute);
+router.post('/:id/check-dispute', verifyToken,
   authorize('contractParty', { model: DeployedContract }),
-  DeployedContractController.updateDeployedContractStatus);
+  ContractDisputeController.checkPendingDispute);
+
+router.post('/:id/catch-up', verifyToken,
+  authorize('contractParty', { model: DeployedContract }),
+  ContractDisputeController.catchUp);
 
 router.post('/:id/check-terms', verifyToken,
   authorize('contractParty', { model: DeployedContract }),
@@ -39,6 +51,9 @@ router.post('/:id/check-terms', verifyToken,
 router.post('/:id/complete-with-payment', verifyToken,
   authorize('ownedByEmployer', { model: DeployedContract }),
   DeployedContractController.completeContractWithPayment);
+router.post('/:id/check-payment', verifyToken,
+  authorize('contractParty', { model: DeployedContract }),
+  DeployedContractController.checkPendingPayment);
 
 router.get('/:id', verifyToken,
   authorize('contractParty', { model: DeployedContract }),

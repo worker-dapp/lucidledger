@@ -7,6 +7,7 @@ const { signedTerms } = require('../utils/offerMessage');
 const factoryInterface = new ethers.Interface([
   'event ContractDeployed(address indexed contractAddress, address indexed employer, address indexed worker, uint256 amount, uint256 jobId, address mediator, string[] oracleTypes)'
 ]);
+const factoryLists = ['function getEmployerContracts(address employer) view returns (address[])'];
 const USDC_DECIMALS = 6;
 const CHAIN_ID = 84532; // Base Sepolia
 
@@ -40,6 +41,27 @@ const findDeployment = (receipt, contractAddress, factories) => {
   return null;
 };
 
+/**
+ * Whether one of our factories made this contract for this employer: true, false, or null when we
+ * couldn't ask. Needs nothing the employer's browser reported except the address.
+ */
+const madeByOurFactory = async ({ contractAddress, employerWallet, provider }) => {
+  const factories = factoryAddresses();
+  if (factories.length === 0 || !ethers.isAddress(employerWallet)) return null;
+  const node = provider || getProvider();
+  try {
+    const lists = await Promise.all(factories.map((address) =>
+      new ethers.Contract(address, factoryLists, node).getEmployerContracts(employerWallet)));
+    return lists.flat().some((address) => same(address, contractAddress));
+  } catch (error) {
+    console.error('Could not ask the factory about a contract:', error.message);
+    return null;
+  }
+};
+
+// Whether a contract is old enough that any node must know it. Before that, its absence proves nothing.
+const isSettled = ({ created_at }) => Date.now() - new Date(created_at) > 10 * 60 * 1000;
+
 // What differs, as [{ field, signed, actual }].
 const findDifferences = ({ terms, employerWallet, deployment }) => {
   const actualAmount = ethers.formatUnits(deployment.amount, USDC_DECIMALS);
@@ -55,6 +77,24 @@ const findDifferences = ({ terms, employerWallet, deployment }) => {
   ].filter(Boolean);
 };
 
+// { receipt } or { receipt: null, reason }. `tries`: a node can be a moment behind the one the
+// browser used.
+const getReceipt = async ({ node, txHash, tries = 1, wait = 1500 }) => {
+  let reason = 'not_found';
+  for (let attempt = 1; attempt <= tries; attempt += 1) {
+    if (attempt > 1) await new Promise((resolve) => { setTimeout(resolve, wait); });
+    try {
+      const receipt = await node.getTransactionReceipt(txHash);
+      if (receipt) return { receipt };
+      reason = 'not_found';
+    } catch (error) {
+      console.error('Could not reach the blockchain:', error.message);
+      reason = 'unreachable';
+    }
+  }
+  return { receipt: null, reason };
+};
+
 /**
  * Returns { result, details, amount }. "Couldn't check" is its own result and is never treated
  * as a match. `amount` is what the contract really holds, when it could be read.
@@ -64,29 +104,22 @@ const findDifferences = ({ terms, employerWallet, deployment }) => {
  * @param {string} params.employerWallet  from the employer's record, not the request
  * @param {string} params.contractAddress as reported by the browser
  * @param {string} params.txHash          as reported by the browser
- * @param {number} [params.tries]         a node can be a moment behind the one the browser used
+ * @param {boolean} [params.settled]      old enough that our factory must know it by now
+ * @param {number} [params.tries]
  * @param {Object} [params.provider]      a stand-in for tests
  */
-const checkContract = async ({ offer, employerWallet, contractAddress, txHash, tries = 1, wait = 1500, provider }) => {
+const checkContract = async ({ offer, employerWallet, contractAddress, txHash, settled = false, tries = 1, wait = 1500, provider }) => {
   if (!offer) return unchecked('no_signed_offer');
   const factories = factoryAddresses();
   if (factories.length === 0) return unchecked('not_configured');
-  if (!/^0x[0-9a-fA-F]{64}$/.test(txHash || '')) return unchecked('no_transaction');
+  // A false transaction number must not leave a made-up contract looking merely unconfirmed.
+  const unknown = async (reason) => (
+    settled && await madeByOurFactory({ contractAddress, employerWallet, provider }) === false ? notOurs : unchecked(reason)
+  );
+  if (!/^0x[0-9a-fA-F]{64}$/.test(txHash || '')) return unknown('no_transaction');
 
-  const node = provider || getProvider();
-  let receipt = null;
-  let reason = 'not_found';
-  for (let attempt = 1; attempt <= tries && !receipt; attempt += 1) {
-    if (attempt > 1) await new Promise((resolve) => { setTimeout(resolve, wait); });
-    try {
-      receipt = await node.getTransactionReceipt(txHash);
-      reason = 'not_found';
-    } catch (error) {
-      console.error('Contract check: could not reach the blockchain:', error.message);
-      reason = 'unreachable';
-    }
-  }
-  if (!receipt) return unchecked(reason);
+  const { receipt, reason } = await getReceipt({ node: provider || getProvider(), txHash, tries, wait });
+  if (!receipt) return unknown(reason);
   if (receipt.status === 0) return notOurs;
 
   const deployment = findDeployment(receipt, contractAddress, factories);
@@ -100,4 +133,4 @@ const checkContract = async ({ offer, employerWallet, contractAddress, txHash, t
   };
 };
 
-module.exports = { checkContract };
+module.exports = { checkContract, madeByOurFactory, isSettled, getProvider, getReceipt };

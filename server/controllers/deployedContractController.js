@@ -1,12 +1,14 @@
-const { DeployedContract, JobPosting, Employee, Employer, Mediator, PaymentTransaction, JobApplication, SignedOffer, RecruiterFeePayment, Recruiter, sequelize } = require('../models');
+const { DeployedContract, JobPosting, Employee, Employer, Mediator, PaymentTransaction, JobApplication, SignedOffer, RecruiterFeePayment, Recruiter, DisputeHistory, sequelize } = require('../models');
 const { Op } = require('sequelize');
 const { logAction } = require('./auditLogController');
-const { resolveEmployee, resolveEmployer, resolveMediator, isAdminRequest } = require('../services/identityService');
+const { resolveEmployer, isAdminRequest } = require('../services/identityService');
 const { scopeToCaller, scopeProblem } = require('../middleware/authorize');
 const { toPublicPosting } = require('../utils/publicPosting');
 const { contractProblem, mediatorProblem } = require('../utils/applicationRules');
 const { signedTerms } = require('../utils/offerMessage');
-const { checkContract } = require('../services/contractCheckService');
+const { checkContract, isSettled } = require('../services/contractCheckService');
+const { settlePayment } = require('../services/contractRecorder');
+const { updateJobStatusIfAllContractsComplete } = require('../services/contractLifecycle');
 
 // What the people on a contract see of each other. The profile rows also carry street
 // address, phone, the login subject and, for employers, the admin's approval record —
@@ -22,67 +24,6 @@ const MEDIATOR_FIELDS = ['id', 'first_name', 'last_name', 'email', 'wallet_addre
 const withoutRecruiterFees = (contract) => {
   const { recruiterFeePayments, ...rest } = contract.toJSON();
   return { ...rest, jobPosting: toPublicPosting(contract.jobPosting) };
-};
-
-// Terminal contract statuses (contract lifecycle is complete)
-const TERMINAL_CONTRACT_STATUSES = ['completed', 'refunded', 'terminated'];
-
-/**
- * Update job status based on the current state of its deployed contracts.
- * Called after a contract status changes.
- *
- * Job status flow:
- * - 'active' -> 'in_progress' when active contracts fill all positions_available
- * - 'in_progress' -> 'active' when a contract completes/terminates and a slot opens up
- * - 'active'/'in_progress' -> 'closed' only when employer explicitly closes
- *   (jobs no longer auto-complete so workers can re-apply for freed slots)
- */
-const updateJobStatusIfAllContractsComplete = async (jobPostingId) => {
-  if (!jobPostingId) return;
-
-  try {
-    // Get all deployed contracts for this job
-    const allContracts = await DeployedContract.findAll({
-      where: { job_posting_id: jobPostingId },
-      attributes: ['id', 'status']
-    });
-
-    // If no contracts, nothing to do
-    if (allContracts.length === 0) return;
-
-    // Get the job to check positions_available and current status
-    const job = await JobPosting.findByPk(jobPostingId, {
-      attributes: ['id', 'status', 'positions_available']
-    });
-    if (!job) return;
-
-    // Don't reopen explicitly closed or deleted jobs
-    if (['closed', 'deleted'].includes(job.status)) return;
-
-    const positionsAvailable = job.positions_available || 1;
-
-    // Only count active (non-terminal) contracts — completed/refunded/terminated slots are freed
-    const activeContracts = allContracts.filter(c => !TERMINAL_CONTRACT_STATUSES.includes(c.status));
-
-    if (activeContracts.length >= positionsAvailable) {
-      // All slots occupied by active contracts — mark in_progress
-      await JobPosting.update(
-        { status: 'in_progress' },
-        { where: { id: jobPostingId } }
-      );
-      console.log(`Job ${jobPostingId} set to 'in_progress' (${activeContracts.length}/${positionsAvailable} slots active)`);
-    } else {
-      // At least one slot is free — reopen so workers can apply (or re-apply)
-      await JobPosting.update(
-        { status: 'active' },
-        { where: { id: jobPostingId } }
-      );
-      console.log(`Job ${jobPostingId} reopened to 'active' (${activeContracts.length}/${positionsAvailable} slots active)`);
-    }
-  } catch (error) {
-    // Log but don't throw - this is a secondary operation
-    console.error('Error updating job status:', error.message);
-  }
 };
 
 const pickAllowedFields = (payload, allowedFields) => {
@@ -108,6 +49,7 @@ const checkRecordedContract = async (contract, { tries = 1 } = {}) => {
       employerWallet: employer?.wallet_address,
       contractAddress: contract.contract_address,
       txHash: contract.deployment_tx_hash,
+      settled: isSettled(contract),
       tries
     });
     await contract.update({
@@ -132,6 +74,16 @@ const checkRecordedContract = async (contract, { tries = 1 } = {}) => {
     }
   } catch (error) {
     console.error('Error checking contract against the signed offer:', error);
+  }
+};
+
+const sendPayment = async (req, res, params) => {
+  try {
+    const { status, body } = await settlePayment(req.resource, params);
+    return res.status(status).json(body);
+  } catch (error) {
+    console.error('Error recording payment:', error);
+    return res.status(500).json({ success: false, message: 'Error recording payment', error: error.message });
   }
 };
 
@@ -279,6 +231,9 @@ class DeployedContractController {
     } catch (error) {
       if (error instanceof ContractRefusedError) {
         return res.status(error.status).json({ success: false, message: error.message });
+      }
+      if (error.name === 'SequelizeUniqueConstraintError') {
+        return res.status(409).json({ success: false, message: 'This contract is already recorded' });
       }
       console.error('Error creating deployed contract:', error);
       res.status(500).json({
@@ -435,145 +390,6 @@ class DeployedContractController {
     }
   }
 
-  // Update deployed contract status. This is the only route that sets a contract's status
-  // (complete-with-payment aside), because a terminal status has side effects: the worker's
-  // application is closed so they can re-apply, and the job posting's status moves on. The
-  // generic PUT used to write status too and skipped both, which left workers locked out of
-  // a job after a mediator resolved their dispute (#166).
-  // Authorization: Admin, employer, employee, or assigned mediator (with role-based status restrictions)
-  static async updateDeployedContractStatus(req, res) {
-    try {
-      const { status } = req.body;
-
-      if (!status) {
-        return res.status(400).json({
-          success: false,
-          message: 'status is required'
-        });
-      }
-
-      // Fetch contract with related employee and employer records
-      const deployedContract = await req.resource.reload({
-        include: [
-          { model: Employee, as: 'employee', attributes: PARTY_EMPLOYEE_FIELDS },
-          { model: Employer, as: 'employer', attributes: PARTY_EMPLOYER_FIELDS }
-        ]
-      });
-
-      // The guard proved the caller is on this contract. Which side they are on decides what
-      // they may set.
-      const isAdmin = isAdminRequest(req);
-      const [callerEmployer, callerEmployee, callerMediator] = await Promise.all([
-        resolveEmployer(req),
-        resolveEmployee(req),
-        resolveMediator(req)
-      ]);
-      const isEmployer = callerEmployer && String(deployedContract.employer_id) === String(callerEmployer.id);
-      const isEmployee = callerEmployee && String(deployedContract.employee_id) === String(callerEmployee.id);
-      const isMediator = callerMediator && deployedContract.mediator_id && String(deployedContract.mediator_id) === String(callerMediator.id);
-
-      // Validate status transitions based on role
-      // Admin: can update to any status
-      // Mediator: can resolve a disputed contract to 'completed' or 'terminated'
-      // Employer: can update to 'completed', 'disputed'
-      // Employee: can update to 'disputed'
-      const mediatorAllowedStatuses = ['completed', 'terminated'];
-      const employerAllowedStatuses = ['completed', 'disputed'];
-      const employeeAllowedStatuses = ['disputed'];
-
-      // A mediator acting as mediator is resolving a dispute; one who is also a party is
-      // held to that party's limits instead.
-      const isResolving = !isAdmin && isMediator && !isEmployer && !isEmployee;
-
-      if (!isAdmin) {
-        if (!isEmployer && !isEmployee && !isMediator) {
-          // Their role changed after the guard ran, such as a mediator just deactivated.
-          return res.status(403).json({ success: false, message: 'Forbidden' });
-        }
-        if (isResolving) {
-          if (!mediatorAllowedStatuses.includes(status)) {
-            return res.status(403).json({
-              success: false,
-              message: `Mediators can only set status to: ${mediatorAllowedStatuses.join(', ')}`
-            });
-          }
-          if (deployedContract.status !== 'disputed') {
-            return res.status(400).json({
-              success: false,
-              message: 'Only a disputed contract can be resolved'
-            });
-          }
-        } else if (isEmployer && !employerAllowedStatuses.includes(status)) {
-          return res.status(403).json({
-            success: false,
-            message: `Employers can only set status to: ${employerAllowedStatuses.join(', ')}`
-          });
-        } else if (isEmployee && !isEmployer && !employeeAllowedStatuses.includes(status)) {
-          return res.status(403).json({
-            success: false,
-            message: `Employees can only set status to: ${employeeAllowedStatuses.join(', ')}`
-          });
-        }
-      }
-
-      const oldStatus = deployedContract.status;
-      const statusUpdate = { status };
-      // The resolution decides whether the work counts as verified. The client used to send
-      // this alongside the status through the generic PUT.
-      if (isResolving) {
-        statusUpdate.verification_status = status === 'completed' ? 'verified' : 'failed';
-      }
-      await deployedContract.update(statusUpdate);
-
-      const jobPostingForLog = await JobPosting.findByPk(deployedContract.job_posting_id, { attributes: ['title'] });
-      const jobTitleForLog = jobPostingForLog?.title || `Job #${deployedContract.job_posting_id}`;
-
-      await logAction({
-        actorType: isEmployer ? 'employer' : isEmployee ? 'employee' : isResolving ? 'mediator' : 'admin',
-        actorId: isEmployer ? deployedContract.employer_id : isEmployee ? deployedContract.employee_id : isResolving ? callerMediator.id : null,
-        actorName: isEmployer ? deployedContract.employer?.company_name : null,
-        actionType: 'contract_status_changed',
-        actionDescription: `Contract status changed from '${oldStatus}' to '${status}' for "${jobTitleForLog}"`,
-        entityType: 'deployed_contract',
-        entityId: deployedContract.id,
-        entityIdentifier: jobTitleForLog,
-        oldValue: { status: oldStatus },
-        newValue: { status },
-        employerId: deployedContract.employer_id,
-      });
-
-      // If contract moved to terminal state, mark the application as completed
-      // so the worker can re-apply to the same job if positions remain open
-      if (TERMINAL_CONTRACT_STATUSES.includes(status)) {
-        await JobApplication.update(
-          { application_status: 'completed' },
-          {
-            where: {
-              job_posting_id: deployedContract.job_posting_id,
-              employee_id: deployedContract.employee_id,
-              application_status: { [Op.notIn]: ['completed', 'declined', 'rejected', 'withdrawn'] },
-            },
-          }
-        );
-
-        await updateJobStatusIfAllContractsComplete(deployedContract.job_posting_id);
-      }
-
-      res.status(200).json({
-        success: true,
-        data: deployedContract,
-        message: 'Deployed contract updated successfully'
-      });
-    } catch (error) {
-      console.error('Error updating deployed contract:', error);
-      res.status(500).json({
-        success: false,
-        message: 'Error updating deployed contract',
-        error: error.message
-      });
-    }
-  }
-
   // Get disputed contracts assigned to a specific mediator
   static async getDisputedContractsByMediator(req, res) {
     try {
@@ -619,12 +435,19 @@ class DeployedContractController {
     }
   }
 
-  // Admin: Get all disputed contracts
+  // Admin: every disputed contract, and any open one that our factory didn't create
   static async getDisputedContractsForAdmin(req, res) {
     try {
       const contracts = await DeployedContract.findAll({
         where: {
-          status: 'disputed'
+          [Op.or]: [
+            { status: 'disputed' },
+            {
+              status: 'active',
+              terms_check: 'differs',
+              terms_check_details: { [Op.contains]: { differences: [{ field: 'contract' }] } }
+            }
+          ]
         },
         include: [
           {
@@ -651,9 +474,16 @@ class DeployedContractController {
         order: [['created_at', 'DESC']]
       });
 
+      const disputes = await DisputeHistory.findAll({
+        where: { deployed_contract_id: contracts.map(({ id }) => id), resolved_at: null },
+        attributes: ['deployed_contract_id', 'reason', 'raised_by_role', 'raised_at'],
+        order: [['raised_at', 'ASC']]
+      });
+      const disputeOf = Object.fromEntries(disputes.map((d) => [d.deployed_contract_id, d]));
+
       res.status(200).json({
         success: true,
-        data: contracts,
+        data: contracts.map((c) => ({ ...c.toJSON(), dispute: disputeOf[c.id] || null })),
         count: contracts.length
       });
     } catch (error) {
@@ -752,143 +582,32 @@ class DeployedContractController {
     }
   }
 
-  // Complete contract and record payment atomically
-  // This ensures both the contract status update and payment record are created together.
-  // The guard proved the caller is the contract's employer, or an admin.
+  // The employer says they paid, and which transaction it was. The contract is completed only if
+  // the blockchain agrees. The guard proved the caller is its employer, or an admin.
   static async completeContractWithPayment(req, res) {
-    const transaction = await sequelize.transaction();
+    const { tx_hash } = req.body;
+    if (typeof tx_hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(tx_hash)) {
+      return res.status(400).json({ success: false, message: 'A valid tx_hash is required to record a payment' });
+    }
+    return sendPayment(req, res, { txHash: tx_hash, tries: 3 });
+  }
 
+  // Look again at a reported payment that couldn't be confirmed.
+  // The guard proved the caller is its employer, worker or assigned mediator, or an admin.
+  static async checkPendingPayment(req, res) {
+    const txHash = req.resource.pending_payment_tx;
+    if (txHash) return sendPayment(req, res, { txHash });
+
+    // The other side may have checked first, while this page was open. Say how it ended.
+    const contract = req.resource;
     try {
-      const { id } = req.params;
-      const { tx_hash, amount, currency, from_address, to_address, block_number } = req.body;
-
-      if (!tx_hash) {
-        await transaction.rollback();
-        return res.status(400).json({
-          success: false,
-          message: 'tx_hash is required to record payment'
-        });
-      }
-
-      // Fetch contract with related records
-      const deployedContract = await DeployedContract.findByPk(id, {
-        include: [
-          { model: Employee, as: 'employee', attributes: PARTY_EMPLOYEE_FIELDS },
-          { model: Employer, as: 'employer', attributes: PARTY_EMPLOYER_FIELDS }
-        ],
-        transaction
-      });
-
-      if (!deployedContract) {
-        await transaction.rollback();
-        return res.status(404).json({
-          success: false,
-          message: 'Deployed contract not found'
-        });
-      }
-
-      // Prevent completing already completed contracts
-      if (deployedContract.status === 'completed') {
-        await transaction.rollback();
-        return res.status(400).json({
-          success: false,
-          message: 'Contract is already completed'
-        });
-      }
-
-      // Check if payment transaction already exists (idempotency)
-      const existingPayment = await PaymentTransaction.findOne({
-        where: { tx_hash },
-        transaction
-      });
-
-      if (existingPayment) {
-        await transaction.rollback();
-        return res.status(200).json({
-          success: true,
-          message: 'Payment already recorded',
-          data: {
-            contract: deployedContract,
-            payment: existingPayment
-          }
-        });
-      }
-
-      // Update contract status to completed
-      await deployedContract.update({
-        status: 'completed',
-        verification_status: 'verified'
-      }, { transaction });
-
-      // Mark the application as completed so the worker can re-apply for remaining positions
-      await JobApplication.update(
-        { application_status: 'completed' },
-        {
-          where: {
-            job_posting_id: deployedContract.job_posting_id,
-            employee_id: deployedContract.employee_id,
-          },
-          transaction
-        }
-      );
-
-      // Create payment transaction record
-      const paymentTransaction = await PaymentTransaction.create({
-        deployed_contract_id: deployedContract.id,
-        amount: amount || deployedContract.payment_amount,
-        currency: currency || deployedContract.payment_currency || 'USDC',
-        payment_type: 'final',
-        status: 'completed',
-        tx_hash,
-        from_address,
-        to_address,
-        block_number,
-        processed_at: new Date()
-      }, { transaction });
-
-      // Commit the transaction
-      await transaction.commit();
-
-      const jobPostingForLog = await JobPosting.findByPk(deployedContract.job_posting_id, { attributes: ['title'] });
-      const jobTitleForLog = jobPostingForLog?.title || `Job #${deployedContract.job_posting_id}`;
-
-      await logAction({
-        actorType: 'employer',
-        actorId: deployedContract.employer_id,
-        actorName: deployedContract.employer?.company_name || null,
-        actionType: 'payment_processed',
-        actionDescription: `Payment of ${amount || deployedContract.payment_amount} ${currency || deployedContract.payment_currency || 'USDC'} processed for "${jobTitleForLog}" — contract ${deployedContract.contract_address}`,
-        entityType: 'payment_transaction',
-        entityId: paymentTransaction.id,
-        entityIdentifier: jobTitleForLog,
-        newValue: {
-          amount: amount || deployedContract.payment_amount,
-          currency: currency || deployedContract.payment_currency || 'USDC',
-          tx_hash,
-          status: 'completed',
-        },
-        employerId: deployedContract.employer_id,
-      });
-
-      // Update job status if all contracts are complete (non-critical, outside transaction)
-      await updateJobStatusIfAllContractsComplete(deployedContract.job_posting_id);
-
-      res.status(200).json({
-        success: true,
-        message: 'Contract completed and payment recorded successfully',
-        data: {
-          contract: deployedContract,
-          payment: paymentTransaction
-        }
-      });
+      const payment = contract.status === 'completed'
+        ? await PaymentTransaction.findOne({ where: { deployed_contract_id: contract.id }, order: [['id', 'DESC']] })
+        : null;
+      return res.status(200).json({ success: true, data: { result: payment ? 'paid' : 'none', contract, payment } });
     } catch (error) {
-      await transaction.rollback();
-      console.error('Error completing contract with payment:', error);
-      res.status(500).json({
-        success: false,
-        message: 'Error completing contract',
-        error: error.message
-      });
+      console.error('Error checking payment:', error);
+      return res.status(500).json({ success: false, message: 'Error checking payment', error: error.message });
     }
   }
 }
