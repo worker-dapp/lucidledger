@@ -4,6 +4,7 @@ import EmployeeLayout from "../components/EmployeeLayout";
 import { useEmployee } from "../components/EmployeeContext";
 import EmployeeNavbar from "../components/EmployeeNavbar";
 import ContractCheck from "../components/ContractCheck";
+import PaymentPending from "../components/PaymentPending";
 import Footer from "../components/Footer";
 import { useNavigate } from "react-router-dom";
 import apiService from "../services/api";
@@ -15,9 +16,9 @@ import QrClockModal from "./QrClockModal";
 
 const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.blockscout.com";
 
-// What ContractCheck needs from a contract, kept apart from the job's own id.
-const checkOf = ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at }) =>
-  ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at });
+// What ContractCheck and PaymentPending need from a contract, kept apart from the job's own id.
+const checkOf = ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at, pending_payment_tx }) =>
+  ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at, pending_payment_tx });
 
 const CLOSED = {
   refunded: { short: "Refunded", long: "Refunded to Employer", style: "bg-orange-100 text-orange-800" },
@@ -912,6 +913,14 @@ const JobTrackerInner = () => {
 
                       {selectedContract.check && (
                         <ContractCheck key={selectedContract.check.id} contract={selectedContract.check} viewer="worker" />
+                      )}
+                      {selectedContract.application_status === "deployed" && (
+                        <PaymentPending
+                          key={`payment-${selectedContract.check.id}`}
+                          contract={selectedContract.check}
+                          viewer="worker"
+                          onChecked={(message) => { alert(message); fetchContracts(); fetchEarnings(); }}
+                        />
                       )}
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

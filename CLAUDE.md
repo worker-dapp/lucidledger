@@ -181,7 +181,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 043)
+- SQL files in `server/migrations/` (001 through 045)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -340,6 +340,11 @@ forms do not offer a choice.
      `matches`, `differs` or `unchecked`; the contract is recorded either way, and `unchecked` must
      never be shown as a match. Needs `FACTORY_ADDRESS`; keep replaced factories in that list
    - Worker signs contract on-chain
+   - The employer's browser reports only which transaction paid. The server reads the USDC transfer
+     from the contract to the worker (`services/paymentCheckService.js`) and completes the contract
+     only if it finds it. If it can't tell, `pending_payment_tx` is set, the contract stays open,
+     and either side can check again. Never complete a contract on anyone's word, admins included;
+     `utils/contractRules.js` says when a payment may be recorded
    - Until it is funded, the employer (not the recruiter) can withdraw a signed offer with a reason
      the worker sees: status `withdrawn`, through its own route (#64). `signed_offers` keeps the
      row, and the worker may apply again. If it was funded anyway, the contract is still recorded,

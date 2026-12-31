@@ -262,6 +262,10 @@ class ApiService {
     });
   }
 
+  async checkPendingPayment(id) {
+    return this.request(`/deployed-contracts/${id}/check-payment`, { method: 'POST' });
+  }
+
   async getAllDisputedContracts() {
     return this.request('/deployed-contracts?status=disputed');
   }

@@ -27,8 +27,9 @@ router.post('/', verifyToken, requireApprovedEmployer, declarePolicy('ownerFromC
 router.patch('/:id/mediator', verifyToken, verifyAdmin, DeployedContractController.assignMediatorToDeployedContract);
 
 // The guard admits any party to the contract; the handler decides which statuses each may set.
+// Admins are left out: an outcome comes from the blockchain, never set by hand.
 router.patch('/:id/status', verifyToken,
-  authorize('contractParty', { model: DeployedContract }),
+  authorize('contractParty', { model: DeployedContract, allowAdmin: false }),
   DeployedContractController.updateDeployedContractStatus);
 
 router.post('/:id/check-terms', verifyToken,
@@ -39,6 +40,9 @@ router.post('/:id/check-terms', verifyToken,
 router.post('/:id/complete-with-payment', verifyToken,
   authorize('ownedByEmployer', { model: DeployedContract }),
   DeployedContractController.completeContractWithPayment);
+router.post('/:id/check-payment', verifyToken,
+  authorize('contractParty', { model: DeployedContract }),
+  DeployedContractController.checkPendingPayment);
 
 router.get('/:id', verifyToken,
   authorize('contractParty', { model: DeployedContract }),

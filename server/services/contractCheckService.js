@@ -55,6 +55,24 @@ const findDifferences = ({ terms, employerWallet, deployment }) => {
   ].filter(Boolean);
 };
 
+// { receipt } or { receipt: null, reason }. `tries`: a node can be a moment behind the one the
+// browser used.
+const getReceipt = async ({ node, txHash, tries = 1, wait = 1500 }) => {
+  let reason = 'not_found';
+  for (let attempt = 1; attempt <= tries; attempt += 1) {
+    if (attempt > 1) await new Promise((resolve) => { setTimeout(resolve, wait); });
+    try {
+      const receipt = await node.getTransactionReceipt(txHash);
+      if (receipt) return { receipt };
+      reason = 'not_found';
+    } catch (error) {
+      console.error('Could not reach the blockchain:', error.message);
+      reason = 'unreachable';
+    }
+  }
+  return { receipt: null, reason };
+};
+
 /**
  * Returns { result, details, amount }. "Couldn't check" is its own result and is never treated
  * as a match. `amount` is what the contract really holds, when it could be read.
@@ -64,7 +82,7 @@ const findDifferences = ({ terms, employerWallet, deployment }) => {
  * @param {string} params.employerWallet  from the employer's record, not the request
  * @param {string} params.contractAddress as reported by the browser
  * @param {string} params.txHash          as reported by the browser
- * @param {number} [params.tries]         a node can be a moment behind the one the browser used
+ * @param {number} [params.tries]
  * @param {Object} [params.provider]      a stand-in for tests
  */
 const checkContract = async ({ offer, employerWallet, contractAddress, txHash, tries = 1, wait = 1500, provider }) => {
@@ -73,19 +91,7 @@ const checkContract = async ({ offer, employerWallet, contractAddress, txHash, t
   if (factories.length === 0) return unchecked('not_configured');
   if (!/^0x[0-9a-fA-F]{64}$/.test(txHash || '')) return unchecked('no_transaction');
 
-  const node = provider || getProvider();
-  let receipt = null;
-  let reason = 'not_found';
-  for (let attempt = 1; attempt <= tries && !receipt; attempt += 1) {
-    if (attempt > 1) await new Promise((resolve) => { setTimeout(resolve, wait); });
-    try {
-      receipt = await node.getTransactionReceipt(txHash);
-      reason = 'not_found';
-    } catch (error) {
-      console.error('Contract check: could not reach the blockchain:', error.message);
-      reason = 'unreachable';
-    }
-  }
+  const { receipt, reason } = await getReceipt({ node: provider || getProvider(), txHash, tries, wait });
   if (!receipt) return unchecked(reason);
   if (receipt.status === 0) return notOurs;
 
@@ -100,4 +106,4 @@ const checkContract = async ({ offer, employerWallet, contractAddress, txHash, t
   };
 };
 
-module.exports = { checkContract };
+module.exports = { checkContract, getProvider, getReceipt };

@@ -14,6 +14,7 @@ import {
 import { useEmployer } from "../components/EmployerContext";
 import apiService from "../services/api";
 import ContractCheck from "../components/ContractCheck";
+import PaymentPending from "../components/PaymentPending";
 import {
   getContractState,
   approveAndPay,
@@ -186,6 +187,13 @@ const WorkforceDashboard = () => {
   }, [selectedContract?.id, selectedContract?.jobPosting?.selected_oracles, selectedContract?.selected_oracles]);
 
 
+  // Update the open contract with what the server found, without reloading its details.
+  const showPaymentResult = ({ contract, payment }) => {
+    const { status, verification_status, pending_payment_tx } = contract;
+    setSelectedContract((current) => current && { ...current, status, verification_status, pending_payment_tx });
+    if (payment) setPaymentTransactions((current) => [payment, ...current]);
+  };
+
   const handleApproveAndPay = async () => {
     if (!selectedContract?.contract_address || !smartWalletClient || !smartWalletAddress) return;
 
@@ -202,35 +210,31 @@ const WorkforceDashboard = () => {
         onStatusChange: handleTxStatusChange,
       });
 
-      // Step 2: Record payment in database (atomic operation with retry)
-      // This single call updates contract status AND creates payment record
+      // Step 2: Tell the server which transaction it was. It reads the payment from the
+      // blockchain itself, and completes the contract only if the worker was paid.
       const maxRetries = 3;
-      let lastError = null;
+      let recorded = null;
+      let recordError = null;
 
-      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      for (let attempt = 1; attempt <= maxRetries && !recorded; attempt++) {
         try {
-          await apiService.completeContractWithPayment(selectedContract.id, {
-            tx_hash: result.txHash,
-            amount: blockchainState?.paymentAmount || selectedContract.payment_amount,
-            currency: selectedContract.payment_currency || "USDC",
-          });
-          break; // Success - exit retry loop
+          recorded = await apiService.completeContractWithPayment(selectedContract.id, { tx_hash: result.txHash });
         } catch (apiError) {
-          lastError = apiError;
-          console.error(`Database recording attempt ${attempt} failed:`, apiError);
+          recordError = apiError;
+          console.error(`Recording attempt ${attempt} failed:`, apiError);
+          if (apiError.code === "NOT_PAID") break; // a definite answer; asking again won't change it
           if (attempt < maxRetries) {
-            // Wait before retrying (exponential backoff: 1s, 2s, 4s)
             await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt - 1)));
           }
         }
       }
 
-      if (lastError) {
-        // On-chain payment succeeded but database recording failed after all retries
-        console.error("Failed to record payment after retries:", lastError);
+      if (!recorded) {
         setActionMessage(
-          `Payment sent on-chain but recording failed. Transaction: ${result.txHash}. Please contact support.`
+          `Error: the payment was sent but not recorded: ${recordError.message} Don't pay again. Contact support with this transaction: ${result.txHash}`
         );
+      } else if (recorded.data.result === "waiting") {
+        setActionMessage("Payment sent. We're waiting to confirm it on the blockchain.");
       } else {
         setActionMessage(`Payment released (gas-free)! View on-chain: ${result.basescanUrl}`);
       }
@@ -239,8 +243,10 @@ const WorkforceDashboard = () => {
       const newState = await getContractState(selectedContract.contract_address);
       setBlockchainState(newState);
 
-      // Refresh contracts list so the completed contract moves to the correct tab
-      setSelectedContract(null);
+      // The money has left, so there is nothing more to approve or dispute here. Keep the contract
+      // selected, or the message above would disappear with it.
+      setPermissions((current) => current && { ...current, canApprove: false, canDispute: false });
+      if (recorded) showPaymentResult(recorded.data);
       fetchContracts();
     } catch (error) {
       setActionMessage(`Error: ${parseAAError(error)}`);
@@ -551,8 +557,14 @@ const WorkforceDashboard = () => {
             {!selectedContract && <p className="text-sm text-gray-500">Select a contract to view details.</p>}
             {selectedContract && (
               <>
-                <div className="mb-4">
+                <div className="mb-4 space-y-2">
                   <ContractCheck key={selectedContract.id} contract={selectedContract} viewer="employer" />
+                  <PaymentPending
+                    key={`payment-${selectedContract.id}`}
+                    contract={selectedContract}
+                    viewer="employer"
+                    onChecked={(message, data) => { setActionMessage(message); showPaymentResult(data); fetchContracts(); }}
+                  />
                 </div>
                 <div className="space-y-3 text-sm text-gray-700">
                   <div>

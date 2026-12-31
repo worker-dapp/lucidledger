@@ -140,6 +140,11 @@ const DeployedContract = sequelize.define('DeployedContract', {
   offer_withdrawn_at: {
     type: DataTypes.DATE,
     allowNull: true
+  },
+  // A reported payment not confirmed on the blockchain yet. Only the server sets it.
+  pending_payment_tx: {
+    type: DataTypes.STRING(66),
+    allowNull: true
   }
 }, {
   tableName: 'deployed_contracts',
