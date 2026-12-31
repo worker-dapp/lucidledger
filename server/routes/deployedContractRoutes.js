@@ -1,5 +1,6 @@
 const express = require('express');
 const DeployedContractController = require('../controllers/deployedContractController');
+const ContractDisputeController = require('../controllers/contractDisputeController');
 const { DeployedContract } = require('../models');
 const { verifyToken, verifyAdmin, requireApprovedEmployer } = require('../middleware/authMiddleware');
 const { authorize, declarePolicy } = require('../middleware/authorize');
@@ -26,11 +27,17 @@ router.post('/', verifyToken, requireApprovedEmployer, declarePolicy('ownerFromC
 
 router.patch('/:id/mediator', verifyToken, verifyAdmin, DeployedContractController.assignMediatorToDeployedContract);
 
-// The guard admits any party to the contract; the handler decides which statuses each may set.
-// Admins are left out: an outcome comes from the blockchain, never set by hand.
-router.patch('/:id/status', verifyToken,
+// Disputes. No one sets a contract's status directly: these say which transaction to look at, and
+// the server records what it finds. Admins can look again, but not raise or resolve.
+router.post('/:id/dispute', verifyToken,
   authorize('contractParty', { model: DeployedContract, allowAdmin: false }),
-  DeployedContractController.updateDeployedContractStatus);
+  ContractDisputeController.raiseDispute);
+router.post('/:id/resolve', verifyToken,
+  authorize('contractParty', { model: DeployedContract, allowAdmin: false }),
+  ContractDisputeController.resolveDispute);
+router.post('/:id/check-dispute', verifyToken,
+  authorize('contractParty', { model: DeployedContract }),
+  ContractDisputeController.checkPendingDispute);
 
 router.post('/:id/check-terms', verifyToken,
   authorize('contractParty', { model: DeployedContract }),

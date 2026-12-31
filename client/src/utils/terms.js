@@ -22,3 +22,7 @@ export const changedTerms = (before, after) =>
         .filter((field) => before[field] !== after[field])
         .map((field) => ({ field, before: before[field], after: after[field] }))
     : [];
+
+// Whether the server found that our factory didn't create this contract.
+export const notGenuine = ({ terms_check, terms_check_details } = {}) => terms_check === "differs"
+  && !!terms_check_details?.differences?.some(({ field }) => field === "contract");

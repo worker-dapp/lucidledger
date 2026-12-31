@@ -181,7 +181,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 045)
+- SQL files in `server/migrations/` (001 through 046)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -358,10 +358,18 @@ forms do not offer a choice.
 
 ### Dispute Resolution
 
-- Workers or employers can set contract status to `disputed`
+- No route sets a contract's status. The browser reports only a transaction, and the server reads
+  what happened from the blockchain (`services/disputeCheckService.js`): who raised the dispute and
+  why, or how the mediator split the money. Admins can't set an outcome by hand either
+- Routes: `POST /deployed-contracts/:id/dispute` (worker or employer), `/:id/resolve` (assigned
+  mediator), `/:id/check-dispute` (anyone on the contract). The status, dispute, payment and refund
+  records and application are written together. Dispute and payment records have no write routes
+- If the server can't tell, `pending_dispute_tx` is set, nothing else changes, and anyone on the
+  contract can check again
+- `refunded` means the mediator gave the worker nothing; any payment to the worker is `completed`
+- A contract our factory didn't create isn't trusted to report its own events. The worker sees a
+  warning and can report it with a reason alone (the money isn't frozen), and admins see it listed
 - Admin assigns mediator to disputed contract (conflict-of-interest check enforced)
-- Mediator can resolve (complete or terminate contract)
-- Dispute history recorded in `dispute_history` table
 - Frontend: Worker raises disputes from JobTracker, employer views in Dispute page
 - Mediator resolves via `/resolve-disputes`
 

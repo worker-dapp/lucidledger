@@ -4,7 +4,7 @@ import EmployeeLayout from "../components/EmployeeLayout";
 import { useEmployee } from "../components/EmployeeContext";
 import EmployeeNavbar from "../components/EmployeeNavbar";
 import ContractCheck from "../components/ContractCheck";
-import PaymentPending from "../components/PaymentPending";
+import PendingNotice from "../components/PendingNotice";
 import Footer from "../components/Footer";
 import { useNavigate } from "react-router-dom";
 import apiService from "../services/api";
@@ -12,13 +12,15 @@ import { useAuth } from "../hooks/useAuth";
 import { raiseDispute, ContractState } from "../contracts/workContractInteractions";
 import { TxSteps, parseAAError } from "../contracts/aaClient";
 import { formatDay } from "../utils/dates";
+import { notGenuine } from "../utils/terms";
+import { recordWithRetry } from "../utils/record";
 import QrClockModal from "./QrClockModal";
 
 const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.blockscout.com";
 
-// What ContractCheck and PaymentPending need from a contract, kept apart from the job's own id.
-const checkOf = ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at, pending_payment_tx }) =>
-  ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at, pending_payment_tx });
+// What ContractCheck and PendingNotice need from a contract, kept apart from the job's own id.
+const checkOf = ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at, status, pending_payment_tx, pending_dispute_tx }) =>
+  ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at, status, pending_payment_tx, pending_dispute_tx });
 
 const CLOSED = {
   refunded: { short: "Refunded", long: "Refunded to Employer", style: "bg-orange-100 text-orange-800" },
@@ -277,10 +279,15 @@ const JobTrackerInner = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on employee change by design; fetch fn identities are stable
   }, [employeeData]);
 
+  // Our factory didn't create this contract, so it can't be trusted to freeze any money. The
+  // worker reports it to us instead of raising a dispute on the blockchain.
+  const reporting = notGenuine(selectedContract?.check);
+
   // Handle raising a dispute
   const handleRaiseDispute = async () => {
-    if (!selectedContract?.contract_address || !disputeReason.trim() || !smartWalletClient || !smartWalletAddress) {
-      setDisputeMessage("Unable to file dispute. Please ensure your wallet is connected.");
+    const id = selectedContract?.deployed_contract_id;
+    if (!id || !disputeReason.trim() || (!reporting && (!smartWalletClient || !smartWalletAddress))) {
+      setDisputeMessage("Error: unable to file dispute. Please ensure your wallet is connected.");
       return;
     }
 
@@ -288,9 +295,22 @@ const JobTrackerInner = () => {
     setDisputeMessage("");
     setTxStep(TxSteps.IDLE);
 
+    const finish = (message) => {
+      setDisputeMessage(message);
+      setShowDisputeModal(false);
+      setDisputeReason("");
+      setSelectedContract(null);
+      fetchContracts();
+    };
+
     try {
-      // File dispute on-chain
-      await raiseDispute({
+      if (reporting) {
+        await apiService.raiseContractDispute(id, { reason: disputeReason });
+        finish("Thank you. Your report has been sent to us. We can't freeze the money in this contract, so please keep your messages and records.");
+        return;
+      }
+
+      const { txHash } = await raiseDispute({
         user,
         smartWalletClient,
         contractAddress: selectedContract.contract_address,
@@ -298,28 +318,15 @@ const JobTrackerInner = () => {
         onStatusChange: handleTxStatusChange,
       });
 
-      // Update database status
-      await apiService.updateDeployedContractStatus(selectedContract.deployed_contract_id, "disputed");
-
-      // Create dispute history record for compliance tracking
+      // The server reads the dispute from the blockchain itself.
       try {
-        // raised_by_* is no longer sent: the server derives which party raised the
-        // dispute from the contract and the verified caller (#152).
-        await apiService.createDisputeRecord({
-          deployed_contract_id: selectedContract.deployed_contract_id,
-          reason: disputeReason,
-        });
-      } catch (err) {
-        console.error("Failed to create dispute history record:", err);
+        const { data } = await recordWithRetry(() => apiService.raiseContractDispute(id, { tx_hash: txHash }));
+        finish(data.result === "waiting"
+          ? "Your dispute was filed and the money is frozen. We're waiting to confirm it on the blockchain."
+          : "Dispute filed successfully (gas-free). Funds are now frozen until a mediator decides how they are split.");
+      } catch (recordError) {
+        finish(`Error: your dispute was filed and the money is frozen, but it wasn't recorded: ${recordError.message} Contact support with this transaction: ${txHash}`);
       }
-
-      setDisputeMessage(`Dispute filed successfully (gas-free). Funds are now frozen until a mediator resolves the issue.`);
-      setShowDisputeModal(false);
-      setDisputeReason("");
-
-      // Refresh contracts list
-      setSelectedContract(null);
-      fetchContracts();
     } catch (error) {
       console.error("Error raising dispute:", error);
       setDisputeMessage(`Error: ${parseAAError(error)}`);
@@ -915,8 +922,8 @@ const JobTrackerInner = () => {
                         <ContractCheck key={selectedContract.check.id} contract={selectedContract.check} viewer="worker" />
                       )}
                       {selectedContract.application_status === "deployed" && (
-                        <PaymentPending
-                          key={`payment-${selectedContract.check.id}`}
+                        <PendingNotice
+                          key={`pending-${selectedContract.check.id}`}
                           contract={selectedContract.check}
                           viewer="worker"
                           onChecked={(message) => { alert(message); fetchContracts(); fetchEarnings(); }}
@@ -1079,11 +1086,11 @@ const JobTrackerInner = () => {
                               setDisputeMessage("");
                               setShowDisputeModal(true);
                             }}
-                            disabled={!smartWalletClient || !smartWalletAddress}
+                            disabled={!reporting && (!smartWalletClient || !smartWalletAddress || !!selectedContract.check?.pending_dispute_tx)}
                             className="w-full py-3 px-4 rounded-lg font-semibold text-sm bg-yellow-100 text-yellow-800 hover:bg-yellow-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                           >
                             <AlertTriangle className="h-4 w-4" />
-                            Raise Dispute
+                            {reporting ? "Report this contract" : "Raise Dispute"}
                           </button>
                         </div>
                       )}
@@ -1137,7 +1144,7 @@ const JobTrackerInner = () => {
                         <span className={`px-2 py-1 rounded-full text-[10px] font-semibold ${
                           contract.mediator_id ? "bg-blue-100 text-blue-700" : "bg-yellow-100 text-yellow-800"
                         }`}>
-                          {contract.mediator_id ? "Mediator Assigned" : "Awaiting Mediator"}
+                          {notGenuine(contract.check) ? "Reported to Us" : contract.mediator_id ? "Mediator Assigned" : "Awaiting Mediator"}
                         </span>
                       </div>
                       <div className="mt-2 text-xs text-gray-600">
@@ -1145,6 +1152,13 @@ const JobTrackerInner = () => {
                       </div>
                       <div className="mt-2">
                         <ContractCheck contract={contract.check} viewer="worker" />
+                      </div>
+                      <div className="mt-2">
+                        <PendingNotice
+                          contract={contract.check}
+                          viewer="worker"
+                          onChecked={(message) => { alert(message); fetchContracts(); fetchEarnings(); }}
+                        />
                       </div>
                       {contract.dispute_reason && (
                         <p className="mt-2 text-xs text-yellow-800 bg-yellow-100 p-2 rounded">
@@ -1165,7 +1179,7 @@ const JobTrackerInner = () => {
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-lg max-w-md w-full p-6">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-[#0D3B66]">Raise Dispute</h3>
+              <h3 className="text-lg font-semibold text-[#0D3B66]">{reporting ? "Report this contract" : "Raise Dispute"}</h3>
               <button
                 onClick={() => setShowDisputeModal(false)}
                 className="text-gray-400 hover:text-gray-600"
@@ -1175,18 +1189,22 @@ const JobTrackerInner = () => {
             </div>
 
             {/* Gas Sponsorship Notice */}
-            <div className="flex items-center gap-2 p-2 bg-green-50 rounded-lg border border-green-100 mb-4">
-              <Zap className="h-4 w-4 text-green-600" />
-              <span className="text-xs text-green-700">Gas fees sponsored — No ETH required</span>
-            </div>
+            {!reporting && (
+              <div className="flex items-center gap-2 p-2 bg-green-50 rounded-lg border border-green-100 mb-4">
+                <Zap className="h-4 w-4 text-green-600" />
+                <span className="text-xs text-green-700">Gas fees sponsored — No ETH required</span>
+              </div>
+            )}
 
             <div className="mb-4">
               <p className="text-sm text-gray-600 mb-3">
-                Raising a dispute will freeze the escrowed funds until a neutral mediator resolves the issue.
-                Please describe the problem clearly.
+                {reporting
+                  ? "This contract does not appear to have been created through Lucid Ledger, so we can't freeze the money in it. Tell us what happened, and we will look into it."
+                  : "Raising a dispute will freeze the escrowed funds until a neutral mediator decides how they are split. Their decision is final."}
+                {" "}Please describe the problem clearly.
               </p>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Reason for dispute *
+                {reporting ? "What happened? *" : "Reason for dispute *"}
               </label>
               <textarea
                 value={disputeReason}
@@ -1232,7 +1250,7 @@ const JobTrackerInner = () => {
                     {txStep === TxSteps.SIGNING_USEROP ? "Sign in wallet..." : "Submitting..."}
                   </>
                 ) : (
-                  "Submit Dispute"
+                  reporting ? "Send Report" : "Submit Dispute"
                 )}
               </button>
             </div>

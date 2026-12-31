@@ -14,7 +14,7 @@ import {
 import { useEmployer } from "../components/EmployerContext";
 import apiService from "../services/api";
 import ContractCheck from "../components/ContractCheck";
-import PaymentPending from "../components/PaymentPending";
+import PendingNotice from "../components/PendingNotice";
 import {
   getContractState,
   approveAndPay,
@@ -26,6 +26,7 @@ import {
 } from "../contracts/workContractInteractions";
 import { TxSteps, parseAAError } from "../contracts/aaClient";
 import { useAuth } from "../hooks/useAuth";
+import { recordWithRetry } from "../utils/record";
 
 const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.blockscout.com";
 
@@ -34,12 +35,7 @@ const statusStyles = {
   completed: "bg-gray-100 text-gray-700",
   disputed: "bg-yellow-100 text-yellow-800",
   terminated: "bg-red-100 text-red-700",
-};
-
-const verificationStyles = {
-  pending: "bg-yellow-100 text-yellow-800",
-  verified: "bg-green-100 text-green-700",
-  failed: "bg-red-100 text-red-700",
+  refunded: "bg-orange-100 text-orange-800",
 };
 
 const WorkforceDashboard = () => {
@@ -188,9 +184,10 @@ const WorkforceDashboard = () => {
 
 
   // Update the open contract with what the server found, without reloading its details.
-  const showPaymentResult = ({ contract, payment }) => {
-    const { status, verification_status, pending_payment_tx } = contract;
-    setSelectedContract((current) => current && { ...current, status, verification_status, pending_payment_tx });
+  const showResult = ({ contract, payment }) => {
+    const { status, pending_payment_tx, pending_dispute_tx } = contract;
+    setSelectedContract((current) => current
+      && { ...current, status, pending_payment_tx, pending_dispute_tx });
     if (payment) setPaymentTransactions((current) => [payment, ...current]);
   };
 
@@ -212,21 +209,13 @@ const WorkforceDashboard = () => {
 
       // Step 2: Tell the server which transaction it was. It reads the payment from the
       // blockchain itself, and completes the contract only if the worker was paid.
-      const maxRetries = 3;
       let recorded = null;
       let recordError = null;
-
-      for (let attempt = 1; attempt <= maxRetries && !recorded; attempt++) {
-        try {
-          recorded = await apiService.completeContractWithPayment(selectedContract.id, { tx_hash: result.txHash });
-        } catch (apiError) {
-          recordError = apiError;
-          console.error(`Recording attempt ${attempt} failed:`, apiError);
-          if (apiError.code === "NOT_PAID") break; // a definite answer; asking again won't change it
-          if (attempt < maxRetries) {
-            await new Promise(resolve => setTimeout(resolve, 1000 * Math.pow(2, attempt - 1)));
-          }
-        }
+      try {
+        recorded = await recordWithRetry(() =>
+          apiService.completeContractWithPayment(selectedContract.id, { tx_hash: result.txHash }));
+      } catch (apiError) {
+        recordError = apiError;
       }
 
       if (!recorded) {
@@ -240,13 +229,12 @@ const WorkforceDashboard = () => {
       }
 
       // Refresh blockchain state
-      const newState = await getContractState(selectedContract.contract_address);
-      setBlockchainState(newState);
+      getContractState(selectedContract.contract_address).then(setBlockchainState).catch(() => {});
 
       // The money has left, so there is nothing more to approve or dispute here. Keep the contract
       // selected, or the message above would disappear with it.
       setPermissions((current) => current && { ...current, canApprove: false, canDispute: false });
-      if (recorded) showPaymentResult(recorded.data);
+      if (recorded) showResult(recorded.data);
       fetchContracts();
     } catch (error) {
       setActionMessage(`Error: ${parseAAError(error)}`);
@@ -272,31 +260,25 @@ const WorkforceDashboard = () => {
         onStatusChange: handleTxStatusChange,
       });
 
-      // Update database status
-      await apiService.updateDeployedContractStatus(selectedContract.id, "disputed");
-
-      // Create dispute history record for compliance tracking
-      try {
-        // raised_by_* is no longer sent: the server derives which party raised the
-        // dispute from the contract and the verified caller (#152).
-        await apiService.createDisputeRecord({
-          deployed_contract_id: selectedContract.id,
-          reason: disputeReason,
-        });
-      } catch (err) {
-        console.error("Failed to create dispute history record:", err);
-      }
-
-      setActionMessage(`Dispute raised (gas-free). Funds frozen. View on-chain: ${result.basescanUrl}`);
       setShowDisputeModal(false);
       setDisputeReason("");
+      setPermissions((current) => current && { ...current, canApprove: false, canDispute: false });
 
-      // Refresh blockchain state
-      const newState = await getContractState(selectedContract.contract_address);
-      setBlockchainState(newState);
+      // The server reads the dispute from the blockchain itself.
+      try {
+        const { data } = await recordWithRetry(() =>
+          apiService.raiseContractDispute(selectedContract.id, { tx_hash: result.txHash }));
+        showResult(data);
+        setActionMessage(data.result === "waiting"
+          ? "Dispute raised and money frozen. We're waiting to confirm it on the blockchain."
+          : `Dispute raised (gas-free). Funds frozen. View on-chain: ${result.basescanUrl}`);
+      } catch (recordError) {
+        setActionMessage(
+          `Error: the dispute was raised and the money is frozen, but it wasn't recorded: ${recordError.message} Contact support with this transaction: ${result.txHash}`
+        );
+      }
 
-      // Refresh contracts list so the disputed contract moves to the correct tab
-      setSelectedContract(null);
+      getContractState(selectedContract.contract_address).then(setBlockchainState).catch(() => {});
       fetchContracts();
     } catch (error) {
       setActionMessage(`Error: ${parseAAError(error)}`);
@@ -352,9 +334,8 @@ const WorkforceDashboard = () => {
 
   const metrics = useMemo(() => {
     const total = contracts.length;
-    const verifiedCount = contracts.filter((c) => c.verification_status === "verified").length;
     const pendingPayments = contracts.filter((c) => c.next_payment_date).length;
-    return { total, verifiedCount, pendingPayments };
+    return { total, pendingPayments };
   }, [contracts]);
 
   const formatCurrency = (amount, currency) => {
@@ -388,22 +369,13 @@ const WorkforceDashboard = () => {
 
   return (
     <main className="container mx-auto">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
           <div className="bg-white rounded-xl border border-gray-200 p-5">
             <div className="flex items-center gap-3">
               <Users className="h-6 w-6 text-[#0D3B66]" />
               <div>
                 <p className="text-sm text-gray-500">Active Contracts</p>
                 <p className="text-2xl font-semibold text-[#0D3B66]">{metrics.total}</p>
-              </div>
-            </div>
-          </div>
-          <div className="bg-white rounded-xl border border-gray-200 p-5">
-            <div className="flex items-center gap-3">
-              <CheckCircle className="h-6 w-6 text-green-600" />
-              <div>
-                <p className="text-sm text-gray-500">Verified Workers</p>
-                <p className="text-2xl font-semibold text-[#0D3B66]">{metrics.verifiedCount}</p>
               </div>
             </div>
           </div>
@@ -425,7 +397,7 @@ const WorkforceDashboard = () => {
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
           >
-            {["all", "active", "completed", "disputed", "terminated"].map((status) => (
+            {["all", "active", "completed", "disputed", "refunded", "terminated"].map((status) => (
               <option key={status} value={status}>
                 {status === "all" ? "All Contracts" : status.charAt(0).toUpperCase() + status.slice(1)}
               </option>
@@ -433,7 +405,7 @@ const WorkforceDashboard = () => {
           </select>
           {/* Desktop: pill buttons */}
           <div className="hidden md:flex items-center gap-3">
-            {["all", "active", "completed", "disputed", "terminated"].map((status) => (
+            {["all", "active", "completed", "disputed", "refunded", "terminated"].map((status) => (
               <button
                 key={status}
                 onClick={() => setStatusFilter(status)}
@@ -482,7 +454,6 @@ const WorkforceDashboard = () => {
                     <th className="text-left font-medium px-6 py-3">Worker</th>
                     <th className="text-left font-medium px-6 py-3">Role</th>
                     <th className="text-left font-medium px-6 py-3">Status</th>
-                    <th className="text-left font-medium px-6 py-3">Verification</th>
                     <th className="text-left font-medium px-6 py-3">On-Chain</th>
                   </tr>
                 </thead>
@@ -517,11 +488,6 @@ const WorkforceDashboard = () => {
                           )}
                         </td>
                         <td className="px-6 py-4">
-                          <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${verificationStyles[contract.verification_status] || "bg-gray-100 text-gray-600"}`}>
-                            {contract.verification_status}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4">
                           {hasRealContract ? (
                             <a
                               href={`${BASESCAN_URL}/address/${contract.contract_address}`}
@@ -542,7 +508,7 @@ const WorkforceDashboard = () => {
                   })}
                   {filteredContracts.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="px-6 py-6 text-center text-gray-500">
+                      <td colSpan={4} className="px-6 py-6 text-center text-gray-500">
                         No contracts found for this filter.
                       </td>
                     </tr>
@@ -559,11 +525,11 @@ const WorkforceDashboard = () => {
               <>
                 <div className="mb-4 space-y-2">
                   <ContractCheck key={selectedContract.id} contract={selectedContract} viewer="employer" />
-                  <PaymentPending
-                    key={`payment-${selectedContract.id}`}
+                  <PendingNotice
+                    key={`pending-${selectedContract.id}`}
                     contract={selectedContract}
                     viewer="employer"
-                    onChecked={(message, data) => { setActionMessage(message); showPaymentResult(data); fetchContracts(); }}
+                    onChecked={(message, data) => { setActionMessage(message); showResult(data); fetchContracts(); }}
                   />
                 </div>
                 <div className="space-y-3 text-sm text-gray-700">
@@ -938,7 +904,7 @@ const WorkforceDashboard = () => {
 
               <div className="mb-4">
                 <p className="text-sm text-gray-600 mb-2">
-                  Raising a dispute will freeze the escrowed funds until a neutral mediator resolves the issue.
+                  Raising a dispute will freeze the escrowed funds until a neutral mediator decides how they are split. Their decision is final.
                 </p>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Reason for dispute *

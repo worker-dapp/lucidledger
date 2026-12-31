@@ -66,7 +66,8 @@ async function runMigrationsOnStartup() {
       '042-contract-check.sql',
       '043-withdrawn-offers.sql',
       '044-payment-check.sql',
-      '045-contract-address-once.sql'
+      '045-contract-address-once.sql',
+      '046-dispute-check.sql'
     ];
 
     for (const file of migrationFiles) {

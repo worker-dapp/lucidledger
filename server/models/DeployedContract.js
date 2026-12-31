@@ -145,6 +145,11 @@ const DeployedContract = sequelize.define('DeployedContract', {
   pending_payment_tx: {
     type: DataTypes.STRING(66),
     allowNull: true
+  },
+  // The same for a dispute being raised or, on a disputed contract, a mediator's decision.
+  pending_dispute_tx: {
+    type: DataTypes.STRING(66),
+    allowNull: true
   }
 }, {
   tableName: 'deployed_contracts',
