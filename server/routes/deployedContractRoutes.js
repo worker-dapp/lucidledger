@@ -39,6 +39,10 @@ router.post('/:id/check-dispute', verifyToken,
   authorize('contractParty', { model: DeployedContract }),
   ContractDisputeController.checkPendingDispute);
 
+router.post('/:id/catch-up', verifyToken,
+  authorize('contractParty', { model: DeployedContract }),
+  ContractDisputeController.catchUp);
+
 router.post('/:id/check-terms', verifyToken,
   authorize('contractParty', { model: DeployedContract }),
   DeployedContractController.checkContractTerms);

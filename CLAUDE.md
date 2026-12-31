@@ -181,7 +181,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 - `DisputeHistory` - Dispute resolution records
 
 **Migration System**:
-- SQL files in `server/migrations/` (001 through 046)
+- SQL files in `server/migrations/` (001 through 047)
 - Auto-run on server startup (`server.js` `runMigrationsOnStartup()`)
 - Idempotent — tables created with `IF NOT EXISTS`
 - **CRITICAL**: Every new `.sql` migration file MUST also be added to the `migrationFiles` array in `server/server.js` `runMigrationsOnStartup()` or it will never run and the table won't exist in production.
@@ -366,7 +366,12 @@ forms do not offer a choice.
   records and application are written together. Dispute and payment records have no write routes
 - If the server can't tell, `pending_dispute_tx` is set, nothing else changes, and anyone on the
   contract can check again
-- `refunded` means the mediator gave the worker nothing; any payment to the worker is `completed`
+- Catching up: when a page opens an unfinished contract it calls `POST /deployed-contracts/:id/catch-up`,
+  which finds anything we were never told about (`services/missedEventService.js`) and records it
+  through the same steps (`services/contractRecorder.js`). If it can't tell, nothing changes. The
+  blockchain node limits requests per second, so ask it one question at a time
+- `cancel_tx_hash` is set when the employer took the money back without a dispute (`refunded`)
+- Otherwise `refunded` means the mediator gave the worker nothing; any payment to the worker is `completed`
 - A contract our factory didn't create isn't trusted to report its own events. The worker sees a
   warning and can report it with a reason alone (the money isn't frozen), and admins see it listed
 - Admin assigns mediator to disputed contract (conflict-of-interest check enforced)

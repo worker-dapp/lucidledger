@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Loader2, XCircle, Zap, ExternalLink, HandCoins } from "lucide-react";
 import EmployeeLayout from "../components/EmployeeLayout";
 import { useEmployee } from "../components/EmployeeContext";
@@ -12,15 +12,15 @@ import { useAuth } from "../hooks/useAuth";
 import { raiseDispute, ContractState } from "../contracts/workContractInteractions";
 import { TxSteps, parseAAError } from "../contracts/aaClient";
 import { formatDay } from "../utils/dates";
-import { notGenuine } from "../utils/terms";
+import { isUnfinished, notGenuine } from "../utils/terms";
 import { recordWithRetry } from "../utils/record";
 import QrClockModal from "./QrClockModal";
 
 const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.blockscout.com";
 
 // What ContractCheck and PendingNotice need from a contract, kept apart from the job's own id.
-const checkOf = ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at, status, pending_payment_tx, pending_dispute_tx }) =>
-  ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at, status, pending_payment_tx, pending_dispute_tx });
+const checkOf = ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at, status, pending_payment_tx, pending_dispute_tx, cancel_tx_hash }) =>
+  ({ id, signed_offer_id, terms_check, terms_check_details, offer_withdrawn_at, status, pending_payment_tx, pending_dispute_tx, cancel_tx_hash });
 
 const CLOSED = {
   refunded: { short: "Refunded", long: "Refunded to Employer", style: "bg-orange-100 text-orange-800" },
@@ -278,6 +278,25 @@ const JobTrackerInner = () => {
     fetchEarnings();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on employee change by design; fetch fn identities are stable
   }, [employeeData]);
+
+  // Our record can be behind the blockchain, for example if the employer's browser closed right
+  // after paying. Asked once for each unfinished contract while this page is open.
+  const caughtUp = useRef(new Set());
+  useEffect(() => {
+    const ids = [...openContracts, ...disputedContracts]
+      .map(({ check }) => check)
+      .filter((check) => check && isUnfinished(check) && !caughtUp.current.has(check.id))
+      .map(({ id }) => id);
+    if (ids.length === 0) return;
+    ids.forEach((id) => caughtUp.current.add(id));
+    Promise.allSettled(ids.map((id) => apiService.catchUpContract(id))).then((answers) => {
+      if (!answers.some(({ value }) => value?.data.result === "updated")) return;
+      setSelectedContract(null);
+      fetchContracts();
+      fetchEarnings();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the lists; fetch fn identities are stable
+  }, [openContracts, disputedContracts]);
 
   // Our factory didn't create this contract, so it can't be trusted to freeze any money. The
   // worker reports it to us instead of raising a dispute on the blockchain.
@@ -742,6 +761,11 @@ const JobTrackerInner = () => {
                               <p>This job is still open, so you can apply again from Job Search.</p>
                             )}
                           </div>
+                        ) : selectedContract.check?.cancel_tx_hash ? (
+                          <p className="text-sm text-orange-800">
+                            <strong>Your employer cancelled this contract and took the money back.</strong> You did not
+                            cause this. If you did any work, contact us and keep your records.
+                          </p>
                         ) : (
                           <p className="text-sm text-orange-800">
                             <strong>No payment received.</strong> This contract was {selectedContract.application_status === "refunded" ? "refunded to the employer" : "terminated"} and no funds were released to you.

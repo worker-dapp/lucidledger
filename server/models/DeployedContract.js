@@ -150,6 +150,10 @@ const DeployedContract = sequelize.define('DeployedContract', {
   pending_dispute_tx: {
     type: DataTypes.STRING(66),
     allowNull: true
+  },
+  cancel_tx_hash: {
+    type: DataTypes.STRING(66),
+    allowNull: true
   }
 }, {
   tableName: 'deployed_contracts',

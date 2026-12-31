@@ -259,6 +259,11 @@ class ApiService {
     });
   }
 
+  // Asks the server to look for anything it missed on an unfinished contract.
+  async catchUpContract(id) {
+    return this.request(`/deployed-contracts/${id}/catch-up`, { method: 'POST' });
+  }
+
   async checkPendingDispute(id) {
     return this.request(`/deployed-contracts/${id}/check-dispute`, { method: 'POST' });
   }

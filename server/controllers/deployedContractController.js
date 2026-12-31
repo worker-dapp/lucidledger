@@ -7,9 +7,8 @@ const { toPublicPosting } = require('../utils/publicPosting');
 const { contractProblem, mediatorProblem } = require('../utils/applicationRules');
 const { signedTerms } = require('../utils/offerMessage');
 const { checkContract, isSettled } = require('../services/contractCheckService');
-const { checkPayment } = require('../services/paymentCheckService');
-const { closeApplication, updateJobStatusIfAllContractsComplete } = require('../services/contractLifecycle');
-const { paymentProblem, notPaidMessage } = require('../utils/contractRules');
+const { settlePayment } = require('../services/contractRecorder');
+const { updateJobStatusIfAllContractsComplete } = require('../services/contractLifecycle');
 
 // What the people on a contract see of each other. The profile rows also carry street
 // address, phone, the login subject and, for employers, the admin's approval record —
@@ -78,109 +77,10 @@ const checkRecordedContract = async (contract, { tries = 1 } = {}) => {
   }
 };
 
-const sameTx = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
-
-// Checks a payment on the blockchain, then records the answer and sends it to the caller.
-//   paid:     the contract is completed and the payment recorded, together
-//   waiting:  we couldn't tell, so the contract stays open and either side can check again
-//   not paid: the contract stays open
-const settlePayment = async (req, res, { txHash, tries = 1 }) => {
-  const { id } = req.resource;
-  const alreadyRecorded = () => PaymentTransaction.findOne({
-    where: { deployed_contract_id: id, [Op.and]: sequelize.where(sequelize.fn('lower', sequelize.col('tx_hash')), txHash.toLowerCase()) }
-  });
-  const answerFinished = async (contract, problem) => {
-    const payment = contract.status === 'completed' ? await alreadyRecorded() : null;
-    return payment
-      ? res.status(200).json({ success: true, message: 'Payment already recorded', data: { result: 'paid', contract, payment } })
-      : res.status(problem.status).json({ success: false, message: problem.message });
-  };
-
+const sendPayment = async (req, res, params) => {
   try {
-    const early = paymentProblem(req.resource.status);
-    if (early) return await answerFinished(req.resource, early);
-
-    const [offer, worker] = await Promise.all([
-      req.resource.signed_offer_id ? SignedOffer.findByPk(req.resource.signed_offer_id) : null,
-      Employee.findByPk(req.resource.employee_id, { attributes: ['wallet_address'] })
-    ]);
-    // Asked before the row is locked, because it can take several seconds.
-    const check = await checkPayment({
-      contractAddress: req.resource.contract_address,
-      workerWallet: offer ? signedTerms(offer.message).worker : worker?.wallet_address,
-      amount: req.resource.payment_amount,
-      txHash,
-      tries
-    });
-
-    const { contract, problem, payment } = await sequelize.transaction(async (transaction) => {
-      const locked = await DeployedContract.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
-      const late = paymentProblem(locked.status); // it may have changed while we were asking
-      if (late) return { contract: locked, problem: late };
-
-      if (check.result !== 'paid') {
-        const waiting = check.result === 'waiting';
-        if (waiting || sameTx(locked.pending_payment_tx, txHash)) {
-          await locked.update({ pending_payment_tx: waiting ? txHash : null }, { transaction });
-        }
-        return { contract: locked };
-      }
-
-      await locked.update({ status: 'completed', verification_status: 'verified', pending_payment_tx: null }, { transaction });
-      await closeApplication(locked, transaction);
-      return {
-        contract: locked,
-        payment: await PaymentTransaction.create({
-          deployed_contract_id: id,
-          amount: check.amount,
-          currency: 'USDC',
-          payment_type: 'final',
-          status: 'completed',
-          tx_hash: txHash,
-          from_address: check.from,
-          to_address: check.to,
-          block_number: check.blockNumber,
-          processed_at: new Date()
-        }, { transaction })
-      };
-    });
-
-    if (problem) return await answerFinished(contract, problem);
-    if (check.result === 'waiting') {
-      return res.status(202).json({
-        success: true,
-        message: "We couldn't confirm this payment on the blockchain yet. The contract stays open until we can.",
-        data: { result: 'waiting', contract }
-      });
-    }
-    if (check.result === 'not_paid') {
-      return res.status(409).json({ success: false, code: 'NOT_PAID', message: notPaidMessage(check.reason) });
-    }
-
-    const [job, employer] = await Promise.all([
-      JobPosting.findByPk(contract.job_posting_id, { attributes: ['title'] }),
-      Employer.findByPk(contract.employer_id, { attributes: ['company_name'] })
-    ]);
-    const jobTitle = job?.title || `Job #${contract.job_posting_id}`;
-    await logAction({
-      actorType: 'employer',
-      actorId: contract.employer_id,
-      actorName: employer?.company_name || null,
-      actionType: 'payment_processed',
-      actionDescription: `Payment of ${payment.amount} USDC processed for "${jobTitle}" — contract ${contract.contract_address}`,
-      entityType: 'payment_transaction',
-      entityId: payment.id,
-      entityIdentifier: jobTitle,
-      newValue: { amount: payment.amount, currency: 'USDC', tx_hash: txHash, status: 'completed' },
-      employerId: contract.employer_id,
-    });
-    await updateJobStatusIfAllContractsComplete(contract.job_posting_id);
-
-    return res.status(200).json({
-      success: true,
-      message: 'Contract completed and payment recorded successfully',
-      data: { result: 'paid', contract, payment }
-    });
+    const { status, body } = await settlePayment(req.resource, params);
+    return res.status(status).json(body);
   } catch (error) {
     console.error('Error recording payment:', error);
     return res.status(500).json({ success: false, message: 'Error recording payment', error: error.message });
@@ -689,14 +589,14 @@ class DeployedContractController {
     if (typeof tx_hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(tx_hash)) {
       return res.status(400).json({ success: false, message: 'A valid tx_hash is required to record a payment' });
     }
-    return settlePayment(req, res, { txHash: tx_hash, tries: 3 });
+    return sendPayment(req, res, { txHash: tx_hash, tries: 3 });
   }
 
   // Look again at a reported payment that couldn't be confirmed.
   // The guard proved the caller is its employer, worker or assigned mediator, or an admin.
   static async checkPendingPayment(req, res) {
     const txHash = req.resource.pending_payment_tx;
-    if (txHash) return settlePayment(req, res, { txHash });
+    if (txHash) return sendPayment(req, res, { txHash });
 
     // The other side may have checked first, while this page was open. Say how it ended.
     const contract = req.resource;

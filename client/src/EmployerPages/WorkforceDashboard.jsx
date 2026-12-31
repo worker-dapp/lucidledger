@@ -27,6 +27,7 @@ import {
 import { TxSteps, parseAAError } from "../contracts/aaClient";
 import { useAuth } from "../hooks/useAuth";
 import { recordWithRetry } from "../utils/record";
+import { isUnfinished } from "../utils/terms";
 
 const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.blockscout.com";
 
@@ -133,6 +134,24 @@ const WorkforceDashboard = () => {
     fetchDetails();
   }, [selectedContract?.id]);
 
+  // Our record can be behind the blockchain, for example if a browser closed right after paying.
+  useEffect(() => {
+    if (!selectedContract || !isUnfinished(selectedContract)) return undefined;
+    let left = false;
+    const { id } = selectedContract;
+    apiService.catchUpContract(id).then(async ({ data }) => {
+      if (data.result !== "updated") return;
+      fetchContracts();
+      if (left) return;
+      showResult(data);
+      setActionMessage(`Our record of this contract was out of date, so we updated it from the blockchain. It is now ${data.contract.status}.`);
+      const payments = await apiService.getPaymentTransactions(id);
+      if (!left) setPaymentTransactions(payments?.data || []);
+    }).catch((error) => console.error("Couldn't check for missed changes:", error));
+    return () => { left = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once each time a contract is opened
+  }, [selectedContract?.id]);
+
   // Fetch blockchain state when contract is selected
   useEffect(() => {
     const fetchBlockchainState = async () => {
@@ -186,8 +205,9 @@ const WorkforceDashboard = () => {
   // Update the open contract with what the server found, without reloading its details.
   const showResult = ({ contract, payment }) => {
     const { status, pending_payment_tx, pending_dispute_tx } = contract;
-    setSelectedContract((current) => current
-      && { ...current, status, pending_payment_tx, pending_dispute_tx });
+    setSelectedContract((current) => (current?.id === contract.id
+      ? { ...current, status, pending_payment_tx, pending_dispute_tx }
+      : current));
     if (payment) setPaymentTransactions((current) => [payment, ...current]);
   };
 

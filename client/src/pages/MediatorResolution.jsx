@@ -114,6 +114,22 @@ const MediatorResolution = () => {
       .finally(() => setPresenceEventsLoading(false));
   }, [selectedContract?.id, selectedContract?.jobPosting?.selected_oracles, selectedContract?.selected_oracles]);
 
+  // Our record can be behind the blockchain, for example if a browser closed right after deciding.
+  useEffect(() => {
+    if (!selectedContract?.id) return undefined;
+    let left = false;
+    const { id } = selectedContract;
+    apiService.catchUpContract(id).then(({ data }) => {
+      if (data.result !== "updated") return;
+      setDisputedContracts((current) => current.filter((c) => c.id !== id));
+      if (left) return;
+      setSelectedContract(null);
+      setMessage(`This dispute was already decided, so we updated our record from the blockchain. The contract is now ${data.contract.status}.`);
+    }).catch((error) => console.error("Couldn't check for missed changes:", error));
+    return () => { left = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once each time a contract is opened
+  }, [selectedContract?.id]);
+
   // Fetch blockchain state for selected contract
   useEffect(() => {
     const fetchBlockchainState = async () => {
