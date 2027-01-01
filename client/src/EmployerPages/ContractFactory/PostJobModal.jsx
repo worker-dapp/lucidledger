@@ -245,7 +245,9 @@ const PostJobModal = ({ preselectedTemplate = null, onClose, onSuccess }) => {
               className="flex items-center gap-2 px-6 py-2 bg-[#EE964B] text-white rounded-lg hover:bg-[#d88542] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Send className="h-4 w-4" />
-              {loading ? "Posting..." : "Post Job"}
+              {formData.status === "draft"
+                ? (loading ? "Saving..." : "Save Draft")
+                : (loading ? "Posting..." : "Post Job")}
             </button>
           </div>
         </form>

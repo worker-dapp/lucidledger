@@ -39,6 +39,7 @@ const MediatorResolution = () => {
   const [resolving, setResolving] = useState(false);
   const [workerPercentage, setWorkerPercentage] = useState(100);
   const [message, setMessage] = useState("");
+  const [decisionUrl, setDecisionUrl] = useState(""); // the last decision, on the blockchain
   const [txStep, setTxStep] = useState(TxSteps.IDLE);
   const [txMessage, setTxMessage] = useState("");
   const [presenceEvents, setPresenceEvents] = useState([]);
@@ -202,8 +203,9 @@ const MediatorResolution = () => {
           refreshState();
         } else {
           setMessage(
-            `Dispute resolved (gas-free)! Worker: ${data.workerAmount} USDC / Employer: ${data.employerAmount} USDC. View on-chain: ${result.basescanUrl}`
+            `Dispute resolved. Worker: ${data.workerAmount} USDC / Employer: ${data.employerAmount} USDC.`
           );
+          setDecisionUrl(result.basescanUrl);
           removeSelected();
         }
       } catch (recordError) {
@@ -347,13 +349,21 @@ const MediatorResolution = () => {
 
         {message && (
           <div
-            className={`mb-6 rounded-xl p-4 ${
+            className={`mb-6 rounded-xl p-4 break-words ${
               message.startsWith("Error")
                 ? "bg-red-50 border border-red-200 text-red-700"
                 : "bg-green-50 border border-green-200 text-green-700"
             }`}
           >
             {message}
+            {decisionUrl && message.startsWith("Dispute resolved") && (
+              <>
+                {" "}
+                <a href={decisionUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
+                  View on the blockchain
+                </a>
+              </>
+            )}
           </div>
         )}
 

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { getAddress } from "viem";
 import apiService from "../../services/api";
 import PostJobModal from "./PostJobModal";
+import PageSpinner from "../../components/PageSpinner";
 import { Plus, Search, X, CheckCircle, CheckCircle2, XCircle, Clock, FileText, PlayCircle, UserPlus, UserCheck, DollarSign, Loader2, ExternalLink } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
 import { sendSponsoredTransaction, encodeTransferData, TxSteps, parseAAError, getBasescanUrl } from "../../contracts/aaClient";
@@ -150,7 +151,6 @@ const PostedJobsTab = ({ employerId }) => {
 
   const fetchJobPostings = async () => {
     if (!employerId) return;
-    setLoading(true);
     try {
       const response = await apiService.getJobPostings();
       if (response?.success) setJobPostings(response.data || []);
@@ -279,13 +279,13 @@ const PostedJobsTab = ({ employerId }) => {
   };
 
   if (!employerId) return <div className="text-center py-8 text-gray-600">Please complete your employer profile to post jobs.</div>;
-  if (loading) return <div className="text-center py-8 text-gray-600">Loading job postings...</div>;
+  if (loading) return <PageSpinner className="py-12" />;
 
   return (
     <div>
       {payError && (
         <div className="mb-4 flex items-center gap-2 text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-3 text-sm">
-          {payError}
+          <span className="min-w-0 break-words">{payError}</span>
         </div>
       )}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">

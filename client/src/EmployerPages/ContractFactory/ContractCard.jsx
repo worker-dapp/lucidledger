@@ -126,7 +126,7 @@ const ContractCard = ({ contract, onUse, onEdit, onDelete }) => {
         className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2 bg-[#0D3B66] text-white rounded-lg hover:bg-[#0a2d4d] transition-colors duration-200"
       >
         <Play className="h-4 w-4" />
-        {contract.usage_count > 1 ? "Use Template" : "Post Job"}
+        Use Template
       </button>
     </div>
   );

@@ -10,6 +10,7 @@ import {
 import { TxSteps, parseAAError } from "../../contracts/aaClient";
 import { useAuth } from "../../hooks/useAuth";
 import ContractCheck from "../../components/ContractCheck";
+import PageSpinner from "../../components/PageSpinner";
 import WithdrawOfferModal from "../../components/WithdrawOfferModal";
 import { verificationText } from "../../utils/verification";
 
@@ -64,7 +65,6 @@ const AwaitingDeploymentTab = ({ employerId }) => {
       return;
     }
 
-    setLoading(true);
     setMessage("");
     try {
       const response = await apiService.getApplicationsByEmployer("signed");
@@ -95,6 +95,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
 
   const handleWithdrawn = async (text) => {
     setSelectedIds((prev) => new Set([...prev].filter((id) => id !== withdrawing.id)));
+    setApplications((current) => current.filter((app) => app.id !== withdrawing.id));
     setWithdrawing(null);
     await fetchSignedApplications();
     setMessage(text);
@@ -267,9 +268,9 @@ const AwaitingDeploymentTab = ({ employerId }) => {
       setDeploymentStep(TxSteps.ERROR);
       setDeploymentError(parseAAError(error));
     } finally {
-      setCurrentDeployingId(null);
       setSelectedIds(new Set());
       await fetchSignedApplications();
+      setCurrentDeployingId(null); // last, so a deployed offer can't be withdrawn meanwhile
     }
   };
 
@@ -284,9 +285,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-12 text-gray-600">
-        Loading signed contracts...
-      </div>
+      <PageSpinner className="py-12" />
     );
   }
 
@@ -349,7 +348,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
             ) : (
               <Loader2 className="h-5 w-5 text-blue-600 animate-spin" />
             )}
-            <div className="flex-1">
+            <div className="flex-1 min-w-0">
               <p className="font-medium text-blue-800">
                 {deploymentStep === TxSteps.ERROR
                   ? fundsMoved ? "Deployed, but something went wrong afterwards" : "Something went wrong"
@@ -361,7 +360,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
                 </p>
               )}
               {deploymentError && (
-                <p className="text-sm text-red-600 mt-1">{deploymentError}</p>
+                <p className="text-sm text-red-600 mt-1 break-words">{deploymentError}</p>
               )}
             </div>
           </div>
@@ -499,7 +498,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
                       <button
                         onClick={() => setWithdrawing(application)}
                         disabled={currentDeployingId !== null}
-                        className="text-xs font-semibold text-red-600 hover:underline whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                        className="text-xs font-semibold text-gray-500 hover:text-red-600 hover:underline whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         Withdraw offer
                       </button>

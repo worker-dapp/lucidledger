@@ -335,7 +335,7 @@ const JobCreationWizard = ({ employerId, onComplete, onCancel }) => {
                 {formData.jobPay ? `USDC ${formData.jobPay}` : "Salary not specified"}
               </p>
               <p className="text-lg text-gray-600">
-                {formData.payFrequency ? `per ${formData.payFrequency}` : "Payment frequency not specified"}
+                {formData.payFrequency || "Payment frequency not specified"}
               </p>
             </div>
           </div>

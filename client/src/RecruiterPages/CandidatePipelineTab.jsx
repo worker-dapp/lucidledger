@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Building2, Search, Users } from "lucide-react";
 import apiService from "../services/api";
+import PageSpinner from "../components/PageSpinner";
+import { jobOptionsFrom } from "../utils/jobOptions";
 import { useRecruiter } from "./RecruiterContext";
 
 const statusBadgeStyles = {
@@ -30,7 +32,6 @@ const isArchivedStatus = (status) => status === "rejected" || status === "declin
 const CandidatePipelineTab = () => {
   const { recruiterId, isLoading: recruiterLoading } = useRecruiter();
   const [applications, setApplications] = useState([]);
-  const [loading, setLoading] = useState(true);
   // The chosen job is kept in the address (?job=3), so My Jobs can link to one job's candidates.
   const [searchParams, setSearchParams] = useSearchParams();
   const jobFilter = /^\d+$/.test(searchParams.get("job") || "") ? searchParams.get("job") : "";
@@ -45,42 +46,48 @@ const CandidatePipelineTab = () => {
   const [message, setMessage] = useState("");
   const [showArchived, setShowArchived] = useState(!!jobFilter);
   const [lastSelectedId, setLastSelectedId] = useState(null);
+  const [updating, setUpdating] = useState(false);
+  // The filters the list on screen was loaded for. While they differ from the chosen ones, the
+  // list shows a spinner; reloading after an action leaves it in place.
+  const view = `${statusFilter}|${jobFilter}`;
+  const [loadedView, setLoadedView] = useState(null);
+  const listLoading = loadedView !== view;
+  const latestFetch = useRef(0);
+  // Reload with whatever filter is chosen by then, which may have changed during a slow action.
+  const [reloads, setReloads] = useState(0);
+  const reload = () => setReloads((n) => n + 1);
   const isPendingView = statusFilter === "pending";
   const isAllView = statusFilter === "all";
 
   const fetchApplications = async () => {
     if (!recruiterId) {
-      setLoading(false);
+      setLoadedView(view);
       return;
     }
 
-    setLoading(true);
+    const fetchId = ++latestFetch.current;
     setMessage("");
     try {
       const statusParam = statusFilter === "all" ? null : statusFilter;
       const jobParam = jobFilter || null;
       const response = await apiService.getApplicationsByRecruiter(statusParam, jobParam);
+      if (fetchId !== latestFetch.current) return; // another filter was chosen since
       const data = response?.data || [];
       setApplications(data);
-      if (data.length === 0) {
-        setSelectedApplication(null);
-      } else if (!selectedApplication) {
-        setSelectedApplication(data[0]);
-      } else {
-        const match = data.find((application) => application.id === selectedApplication.id);
-        setSelectedApplication(match || data[0]);
-      }
+      setSelectedApplication((current) =>
+        data.find((application) => application.id === current?.id) || data[0] || null);
     } catch (error) {
+      if (fetchId !== latestFetch.current) return;
+      if (listLoading) setApplications([]); // they belong to the previous filter
       setMessage(error.message || "Failed to load applications.");
-    } finally {
-      setLoading(false);
     }
+    setLoadedView(view);
   };
 
   useEffect(() => {
     fetchApplications();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recruiterId, statusFilter, jobFilter]);
+  }, [recruiterId, statusFilter, jobFilter, reloads]);
 
   useEffect(() => {
     if (!recruiterId) return;
@@ -98,33 +105,30 @@ const CandidatePipelineTab = () => {
     setSelectedApplication(null);
   }, [statusFilter, jobFilter]);
 
-  const jobOptions = useMemo(() => {
-    // Every assigned job, so the chosen one is listed even when it has no candidates to show.
-    const map = new Map((assignedJobs ?? []).map((job) => [job.id, job.title || `Job ${job.id}`]));
-    applications.forEach((application) => {
-      const job = application.job;
-      if (job && !map.has(job.id)) {
-        map.set(job.id, job.title || `Job ${job.id}`);
-      }
-    });
-    return Array.from(map.entries());
-  }, [applications, assignedJobs]);
+  // Every assigned job, so the chosen one is listed even when it has no candidates to show.
+  const jobOptions = useMemo(
+    () => jobOptionsFrom([...(assignedJobs ?? []), ...applications.map((application) => application.job)]),
+    [applications, assignedJobs]
+  );
 
-  const filteredApplications = useMemo(() => {
+  const matchingApplications = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
+    if (!term) return applications;
     return applications.filter((application) => {
-      const status = application.application_status || "pending";
-      if (isAllView && !showArchived && isArchivedStatus(status)) {
-        return false;
-      }
       const employeeName = `${application?.employee?.first_name || ""} ${application?.employee?.last_name || ""}`.trim();
       const jobTitle = application?.job?.title || "";
-      if (!term) {
-        return true;
-      }
       return employeeName.toLowerCase().includes(term) || jobTitle.toLowerCase().includes(term);
     });
-  }, [applications, searchTerm, showArchived, isAllView]);
+  }, [applications, searchTerm]);
+
+  const hideArchived = isAllView && !showArchived;
+  const filteredApplications = useMemo(
+    () => hideArchived
+      ? matchingApplications.filter((application) => !isArchivedStatus(application.application_status))
+      : matchingApplications,
+    [matchingApplications, hideArchived]
+  );
+  const hiddenCount = matchingApplications.length - filteredApplications.length;
 
   useEffect(() => {
     if (!selectedApplication) {
@@ -143,10 +147,7 @@ const CandidatePipelineTab = () => {
     }
   }, [filteredApplications, selectedApplication, lastSelectedId]);
 
-  const toggleSelect = (id, status) => {
-    if (!isPendingStatus(status)) {
-      return;
-    }
+  const toggleSelect = (id) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -158,15 +159,11 @@ const CandidatePipelineTab = () => {
     });
   };
 
+  const allSelected = filteredApplications.length > 0 &&
+    filteredApplications.every((application) => selectedIds.has(application.id));
+
   const handleSelectAll = () => {
-    const selectableIds = filteredApplications
-      .filter((application) => isPendingStatus(application.application_status))
-      .map((application) => application.id);
-    if (selectedIds.size === selectableIds.length) {
-      setSelectedIds(new Set());
-      return;
-    }
-    setSelectedIds(new Set(selectableIds));
+    setSelectedIds(new Set(allSelected ? [] : filteredApplications.map((application) => application.id)));
   };
 
   const handleBulkUpdate = async (status) => {
@@ -175,12 +172,15 @@ const CandidatePipelineTab = () => {
       return;
     }
     setMessage("");
+    setUpdating(true);
     try {
       await apiService.bulkUpdateApplicationStatusAsRecruiter(Array.from(selectedIds), status);
-      await fetchApplications();
+      reload();
       setSelectedIds(new Set());
     } catch (error) {
       setMessage(error.message || "Unable to update candidates.");
+    } finally {
+      setUpdating(false);
     }
   };
 
@@ -191,11 +191,9 @@ const CandidatePipelineTab = () => {
     return date.toLocaleDateString();
   };
 
-  if (recruiterLoading || loading || (recruiterId && !assignedJobs)) {
+  if (recruiterLoading || !loadedView || (recruiterId && !assignedJobs)) {
     return (
-      <div className="flex items-center justify-center py-12 text-gray-600">
-        Loading candidates...
-      </div>
+      <PageSpinner className="py-12" />
     );
   }
 
@@ -228,7 +226,7 @@ const CandidatePipelineTab = () => {
           <div className="p-4 border-b border-gray-200 space-y-3">
             <div className="flex items-center justify-between text-sm text-gray-600">
               <Users className="h-4 w-4" />
-              <span>{filteredApplications.length} candidates</span>
+              <span>{listLoading ? "Loading..." : `${filteredApplications.length} candidates`}</span>
               {isAllView && (
                 <label className="flex items-center gap-2 text-xs text-gray-500">
                   <input
@@ -263,16 +261,13 @@ const CandidatePipelineTab = () => {
               ))}
             </select>
 
-            {(isPendingView || isAllView) && (
+            {isPendingView && (
               <div className="flex items-center justify-between text-xs text-gray-500">
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
-                    checked={
-                      filteredApplications.length > 0 &&
-                      selectedIds.size ===
-                        filteredApplications.filter((application) => isPendingStatus(application.application_status)).length
-                    }
+                    checked={!listLoading && allSelected}
+                    disabled={listLoading || filteredApplications.length === 0}
                     onChange={handleSelectAll}
                     className="rounded border-gray-300 text-[#EE964B] focus:ring-[#EE964B]"
                   />
@@ -284,7 +279,8 @@ const CandidatePipelineTab = () => {
           </div>
 
           <div className="max-h-[560px] overflow-y-auto divide-y divide-gray-100">
-            {filteredApplications.map((application) => {
+            {listLoading && <PageSpinner className="py-12" />}
+            {!listLoading && filteredApplications.map((application) => {
               const employee = application.employee;
               const job = application.job;
               const status = application.application_status || "pending";
@@ -301,16 +297,15 @@ const CandidatePipelineTab = () => {
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3">
-                      {(isPendingView || isAllView) && (
+                      {isPendingView && (
                         <input
                           type="checkbox"
                           checked={selectedIds.has(application.id)}
-                          disabled={!isPendingStatus(status)}
                           onChange={(event) => {
                             event.stopPropagation();
-                            toggleSelect(application.id, status);
+                            toggleSelect(application.id);
                           }}
-                          className="mt-1 rounded border-gray-300 text-[#EE964B] focus:ring-[#EE964B] disabled:cursor-not-allowed disabled:opacity-40"
+                          className="mt-1 rounded border-gray-300 text-[#EE964B] focus:ring-[#EE964B]"
                         />
                       )}
                       <div>
@@ -337,9 +332,15 @@ const CandidatePipelineTab = () => {
                 </div>
               );
             })}
-            {filteredApplications.length === 0 && (
+            {!listLoading && filteredApplications.length === 0 && hiddenCount === 0 && (
               <div className="p-6 text-center text-sm text-gray-500">
                 No candidates match this filter.
+              </div>
+            )}
+            {!listLoading && hiddenCount > 0 && (
+              <div className="p-6 text-center text-sm text-gray-500">
+                {hiddenCount === 1 ? "1 archived candidate is" : `${hiddenCount} archived candidates are`} hidden.
+                Tick &ldquo;View archived&rdquo; to see {hiddenCount === 1 ? "it" : "them"}.
               </div>
             )}
           </div>
@@ -348,13 +349,15 @@ const CandidatePipelineTab = () => {
             <div className="p-4 border-t border-gray-200 flex flex-col sm:flex-row gap-2">
               <button
                 onClick={() => handleBulkUpdate("accepted")}
-                className="flex-1 bg-green-600 text-white py-2 rounded-lg text-sm font-semibold hover:bg-green-700 transition-colors"
+                disabled={updating || listLoading}
+                className="disabled:opacity-50 flex-1 bg-green-600 text-white py-2 rounded-lg text-sm font-semibold hover:bg-green-700 transition-colors"
               >
                 Accept Selected
               </button>
               <button
                 onClick={() => handleBulkUpdate("rejected")}
-                className="flex-1 bg-red-600 text-white py-2 rounded-lg text-sm font-semibold hover:bg-red-700 transition-colors"
+                disabled={updating || listLoading}
+                className="disabled:opacity-50 flex-1 bg-red-600 text-white py-2 rounded-lg text-sm font-semibold hover:bg-red-700 transition-colors"
               >
                 Reject Selected
               </button>
@@ -364,10 +367,10 @@ const CandidatePipelineTab = () => {
 
         <div className="lg:w-3/5 bg-white rounded-xl border border-gray-200 p-6">
           <h3 className="text-lg font-semibold text-[#0D3B66] mb-4">Candidate Detail</h3>
-          {!selectedApplication && (
+          {!listLoading && !selectedApplication && (
             <p className="text-sm text-gray-500">Select a candidate to review details.</p>
           )}
-          {selectedApplication && (
+          {!listLoading && selectedApplication && (
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-4">
                 <div>

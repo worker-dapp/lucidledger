@@ -3,6 +3,7 @@ import apiService from "../../services/api";
 import ContractCard from "./ContractCard";
 import JobCreationWizard from "./JobCreationWizard";
 import PostJobModal from "./PostJobModal";
+import PageSpinner from "../../components/PageSpinner";
 import EditTemplateModal from "./EditTemplateModal";
 import { Plus, AlertCircle, FileText } from "lucide-react";
 
@@ -25,7 +26,6 @@ const ContractLibrary = ({ employerId, isLoading }) => {
   const fetchContracts = async () => {
     if (!employerId) return;
 
-    setLoading(true);
     setError(null);
 
     try {
@@ -148,9 +148,7 @@ const ContractLibrary = ({ employerId, isLoading }) => {
 
       {/* Loading State */}
       {loading && (
-        <div className="flex items-center justify-center h-40">
-          <div className="text-gray-600">Loading contracts...</div>
-        </div>
+        <PageSpinner className="h-40" />
       )}
 
       {/* Contracts Grid */}
