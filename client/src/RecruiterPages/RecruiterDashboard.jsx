@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Briefcase, Building2, Users, DollarSign, AlertCircle, ExternalLink } from "lucide-react";
 import apiService from "../services/api";
 import { useRecruiter } from "./RecruiterContext";
@@ -85,13 +86,13 @@ const RecruiterDashboard = () => {
       ) : (
         <div className="grid gap-4">
           {jobs.map((job) => (
-            <div key={job.id} className="bg-white rounded-xl border border-gray-200 p-6 hover:shadow-md transition-shadow">
+            <div key={job.id} className="bg-white rounded-xl border border-gray-200 p-6">
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-3 mb-1">
                     <h3 className="text-lg font-semibold text-[#0D3B66] truncate">{job.title}</h3>
-                    <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${statusColors[job.status] ?? "bg-gray-100 text-gray-500"}`}>
-                      {job.status}
+                    <span className={`flex-shrink-0 text-xs font-medium px-2 py-0.5 rounded-full ${statusColors[job.status] ?? "bg-gray-100 text-gray-500"}`}>
+                      {job.status === "deleted" ? "Removed by employer" : job.status}
                     </span>
                   </div>
                   {job.employer && (
@@ -140,6 +141,12 @@ const RecruiterDashboard = () => {
                     )}
                   </div>
                 </div>
+                <Link
+                  to={`/recruiter-candidates?job=${job.id}`}
+                  className="flex-shrink-0 text-sm font-medium text-[#0D3B66] hover:underline"
+                >
+                  View candidates
+                </Link>
               </div>
             </div>
           ))}

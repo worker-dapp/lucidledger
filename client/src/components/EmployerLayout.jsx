@@ -4,6 +4,7 @@ import { LayoutGrid, Users, AlertTriangle, User, Menu, X, Monitor } from "lucide
 import { useAuth } from "../hooks/useAuth";
 import logo from "../assets/Android.png";
 import LogoutButton from "./LogoutButton";
+import PageSpinner from "./PageSpinner";
 import BetaBanner from "./BetaBanner";
 import SmartWalletInfo from "./SmartWalletInfo";
 import EmployerApprovalBanner from "./EmployerApprovalBanner";
@@ -19,9 +20,11 @@ const navItems = [
 
 const EmployerLayout = ({ children }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const [employerData, setEmployerData] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // The login whose profile has been asked for. Until it is this one, we are still loading.
+  const [loadedFor, setLoadedFor] = useState(null);
+  const isLoading = authLoading || (!!user && loadedFor !== user.id);
   const isFetchingRef = React.useRef(false);
 
   const approvalStatus = employerData?.approval_status ?? null;
@@ -37,7 +40,6 @@ const EmployerLayout = ({ children }) => {
     const fetchEmployer = async () => {
       if (isFetchingRef.current) return;
       isFetchingRef.current = true;
-      setIsLoading(true);
       try {
         const response = await apiService.getMyEmployerProfile();
         if (response?.data) {
@@ -46,16 +48,12 @@ const EmployerLayout = ({ children }) => {
       } catch (error) {
         console.error("Error fetching employer data:", error);
       } finally {
-        setIsLoading(false);
+        setLoadedFor(user.id);
         isFetchingRef.current = false;
       }
     };
 
-    if (user) {
-      fetchEmployer();
-    } else {
-      setIsLoading(false);
-    }
+    if (user) fetchEmployer();
   }, [user]);
 
   return (
@@ -173,7 +171,7 @@ const EmployerLayout = ({ children }) => {
         <div className="flex-1 min-w-0">
           <div className="px-4 sm:px-6 lg:px-8 py-8">
             <EmployerContext.Provider value={{ employerId: employerData?.id ?? null, approvalStatus, rejectionReason, employerData, isLoading }}>
-              {children ?? <Outlet />}
+              {isLoading ? <PageSpinner /> : (children ?? <Outlet />)}
             </EmployerContext.Provider>
           </div>
         </div>

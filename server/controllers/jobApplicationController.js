@@ -6,6 +6,7 @@ const { scopeToCaller } = require('../middleware/authorize');
 const { resolveEmployee, resolveEmployer } = require('../services/identityService');
 const { toPublicPosting } = require('../utils/publicPosting');
 const { allowedFrom, reapplyProblem, withdrawalReasonProblem } = require('../utils/applicationRules');
+const { visibleToRecruiter } = require('../utils/recruiterJobs');
 const { walletProblem } = require('../utils/verifiedContact');
 const {
   offerTerms, signedTerms, changedTerms, appliedTermsProblem, offerMessage, offerVersion, offerSigner, signatureProblem, changesProblem
@@ -728,7 +729,7 @@ exports.getApplicationsByRecruiter = async (req, res) => {
         {
           model: JobPosting,
           as: 'job',
-          where: { recruiter_id },
+          where: { recruiter_id, ...visibleToRecruiter() },
           required: true,
           include: [{ model: Employer, as: 'employer', attributes: ['id', 'company_name', 'email'] }]
         },

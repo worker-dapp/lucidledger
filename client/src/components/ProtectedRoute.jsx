@@ -18,7 +18,11 @@ const ProtectedRoute = ({ children, requiredRole }) => {
         }
     }, [isLoading, isAuthenticated, user]);
 
-    if (isLoading || waitingForAuth) {
+    // Someone we already know is logged in sees the page at once. The wait is only for the
+    // moment before we would send a person away.
+    const isKnown = isAuthenticated === true && !!user;
+
+    if (isLoading || (waitingForAuth && !isKnown)) {
         return (
             <div className="flex items-center justify-center min-h-screen">
                 <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-blue-500"></div>

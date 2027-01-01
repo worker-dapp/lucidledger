@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "../hooks/useAuth";
+import { useShowWorkerMenu } from "../hooks/useShowWorkerMenu";
 import Navbar from "../components/Navbar";
 import EmployeeNavbar from "../components/EmployeeNavbar";
 import Footer from "../components/Footer";
@@ -11,7 +11,7 @@ import img4 from "../assets/feature4.png";
 
 const LandingPage = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const showWorkerMenu = useShowWorkerMenu();
   const [searchQuery, setSearchQuery] = useState("");
   const isDemoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 
@@ -64,8 +64,8 @@ const LandingPage = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-gradient-to-b from-slate-50 to-white">
-      {user ? <EmployeeNavbar /> : <Navbar />}
-      {user && <div className="h-20" />} {/* Spacer for fixed navbar */}
+      {showWorkerMenu ? <EmployeeNavbar /> : <Navbar />}
+      {showWorkerMenu && <div className="h-20" />} {/* Spacer for fixed navbar */}
 
       {/* Hero Section */}
       <section className="relative overflow-hidden">

@@ -13,7 +13,7 @@ import ContractFactory from "./EmployerPages/ContractFactory";
 import EmployeeJobsPage from "./EmployeePages/EmployeeJobsPage";
 import JobTracker from "./EmployeePages/JobTracker";
 import SupportCenter from "./EmployeePages/SupportCenter";
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef } from "react";
 import UserProfile from "./pages/UserProfile";
 import EmployerSupportCenter from "./EmployerPages/EmployerSupportCenter";
 import MediatorResolution from "./pages/MediatorResolution";
@@ -35,6 +35,7 @@ import { useAuth } from "./hooks/useAuth";
 import { useIdleTimeout } from "./hooks/useIdleTimeout";
 import IdleTimeoutWarning from "./components/IdleTimeoutWarning";
 
+import AdminGate from "./components/AdminGate";
 import ProtectedRoute from "./components/ProtectedRoute";
 import WrongRoleNotice from "./components/WrongRoleNotice";
 import { ROLE_HOME, rememberRole, resolveLanding, startSignup } from "./utils/roles";
@@ -54,6 +55,7 @@ const AppContent = () => {
     primaryWallet,
     smartWalletAddress,
     logout,
+    logoutForCertain,
   } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -217,14 +219,16 @@ const AppContent = () => {
     }
   }, [isLoading, isAuthenticated, user, primaryWallet, smartWalletAddress, location.pathname, navigate, hasRedirected, checkingProfile, initialLoadComplete, notice]);
 
-  // Idle timeout — auto-logout after 15 min of inactivity (13 min idle + 2 min warning)
-  const handleIdleTimeout = useCallback(async () => {
-    await logout();
-    navigate('/');
-  }, [logout, navigate]);
+  // Automatic logout after 15 minutes without activity (a warning at 13). Off in demo mode.
+  const [loggingOut, setLoggingOut] = useState(false);
+  const handleIdleTimeout = () => {
+    setLoggingOut(true);
+    logoutForCertain();
+  };
 
   const { showWarning, stayLoggedIn } = useIdleTimeout({
-    enabled: false, // Temporarily disabled for demo
+    enabled: import.meta.env.VITE_DEMO_MODE !== 'true' && isAuthenticated === true && !loggingOut,
+    loggedOut: isLoading === false && isAuthenticated === false,
     onTimeout: handleIdleTimeout,
   });
 
@@ -245,12 +249,13 @@ const AppContent = () => {
     await logout();
   };
 
-  if (!showWarning && !notice) return null;
+  if (!showWarning && !loggingOut && !notice) return null;
 
   return (
     <>
-      {showWarning && (
+      {(showWarning || loggingOut) && (
         <IdleTimeoutWarning
+          loggingOut={loggingOut}
           onStayLoggedIn={stayLoggedIn}
           onLogOut={handleIdleTimeout}
         />
@@ -407,11 +412,11 @@ const App = () => {
               <Route path="/recruiter-profile" element={<RecruiterProfile />} />
             </Route>
 
-            {/* Admin Routes - Self-validate via ADMIN_EMAILS */}
-            <Route path="/admin" element={<AdminDashboard />} />
-            <Route path="/admin/employers" element={<AdminEmployers />} />
-            <Route path="/admin/mediators" element={<AdminMediators />} />
-            <Route path="/admin/deploy-factory" element={<AdminDeployFactory />} />
+            {/* Admin Routes - AdminGate asks the server (ADMIN_EMAILS) */}
+            <Route path="/admin" element={<AdminGate><AdminDashboard /></AdminGate>} />
+            <Route path="/admin/employers" element={<AdminGate><AdminEmployers /></AdminGate>} />
+            <Route path="/admin/mediators" element={<AdminGate><AdminMediators /></AdminGate>} />
+            <Route path="/admin/deploy-factory" element={<AdminGate><AdminDeployFactory /></AdminGate>} />
 
             {/* 404 - Must be last */}
             <Route path="*" element={<h1>404 - Not Found</h1>} />

@@ -12,14 +12,12 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import apiService from "../services/api";
-import { useAuth } from "../hooks/useAuth";
 import LogoutButton from "../components/LogoutButton";
+import PageSpinner from "../components/PageSpinner";
 
 const AdminEmployers = () => {
-  const { user, login, smartWalletAddress } = useAuth();
-
   const [loading, setLoading] = useState(true);
-  const [employers, setEmployers] = useState([]);
+  const [employers, setEmployers] = useState(null); // null until the first list arrives
   const [statusCounts, setStatusCounts] = useState({ pending: 0, approved: 0, rejected: 0 });
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -29,61 +27,30 @@ const AdminEmployers = () => {
   const [rejectingEmployer, setRejectingEmployer] = useState(null);
   const [rejectionReason, setRejectionReason] = useState("");
 
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [adminCheckComplete, setAdminCheckComplete] = useState(false);
-
-  const userEmail = user?.email?.address?.toLowerCase() || "";
-
-  // Check admin status
   useEffect(() => {
-    const checkAdminStatus = async () => {
-      if (!user && !smartWalletAddress) {
-        setAdminCheckComplete(true);
-        return;
-      }
-
-      try {
-        const response = await apiService.getAllEmployersForAdmin();
-        if (response.success) {
-          setIsAdmin(true);
-        }
-      } catch (err) {
-        if (err.status !== 403) {
-          console.error("Error checking admin status:", err);
-        }
-        setIsAdmin(false);
-      } finally {
-        setAdminCheckComplete(true);
-      }
-    };
-
-    checkAdminStatus();
-  }, [user, smartWalletAddress]);
-
-  // Fetch employers after admin check completes
-  useEffect(() => {
+    let outdated = false; // another tab was opened before this one's list arrived
     const fetchEmployers = async () => {
-      if (!adminCheckComplete || !isAdmin) {
-        setLoading(false);
-        return;
-      }
-
+      setLoading(true);
       try {
         const response = await apiService.getAllEmployersForAdmin(statusFilter);
+        if (outdated) return;
         if (response.success) {
           setEmployers(response.data);
           setStatusCounts(response.statusCounts || { pending: 0, approved: 0, rejected: 0 });
         }
       } catch (err) {
+        if (outdated) return;
         console.error("Error fetching employers:", err);
         setError(err.message || "Failed to fetch employers");
+        setEmployers([]);
       } finally {
-        setLoading(false);
+        if (!outdated) setLoading(false);
       }
     };
 
     fetchEmployers();
-  }, [adminCheckComplete, isAdmin, statusFilter]);
+    return () => { outdated = true; };
+  }, [statusFilter]);
 
   const handleApprove = async (employer) => {
     setProcessingId(employer.id);
@@ -158,63 +125,12 @@ const AdminEmployers = () => {
     });
   };
 
-  if (loading) {
+  if (employers === null) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="flex items-center gap-3 text-gray-600">
           <Loader2 className="h-6 w-6 animate-spin" />
-          Checking authorization...
-        </div>
-      </div>
-    );
-  }
-
-  if (!user && !smartWalletAddress) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white rounded-xl border border-gray-200 p-8 max-w-md text-center">
-          <Shield className="h-12 w-12 text-blue-500 mx-auto mb-4" />
-          <h1 className="text-xl font-semibold text-gray-800 mb-2">
-            Administrator Login
-          </h1>
-          <p className="text-gray-600 mb-6">
-            Sign in with your authorized email address to access employer management.
-          </p>
-          <button
-            onClick={login}
-            className="px-4 py-2 bg-[#0D3B66] text-white rounded-lg hover:bg-[#0a2d4d] transition-colors"
-          >
-            Sign In
-          </button>
-          <p className="text-xs text-gray-400 mt-4">
-            Only authorized administrators can access this page.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!isAdmin) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white rounded-xl border border-red-200 p-8 max-w-md text-center">
-          <XCircle className="h-12 w-12 text-red-500 mx-auto mb-4" />
-          <h1 className="text-xl font-semibold text-gray-800 mb-2">
-            Access Denied
-          </h1>
-          <p className="text-gray-600 mb-4">
-            This page is only accessible to platform administrators.
-          </p>
-          <div className="bg-gray-50 rounded-lg p-3 text-sm mb-4">
-            <p className="text-gray-500 mb-1">Your email:</p>
-            <p className="font-mono text-xs text-gray-700 break-all">
-              {userEmail || "Not available"}
-            </p>
-          </div>
-          <LogoutButton className="flex items-center gap-2 px-4 py-2 mx-auto text-sm text-gray-600 hover:text-gray-800 hover:bg-gray-100 rounded-lg transition-colors border border-gray-200">
-            <LogOut className="h-4 w-4" />
-            Sign Out & Try Another Account
-          </LogoutButton>
+          Loading...
         </div>
       </div>
     );
@@ -309,10 +225,7 @@ const AdminEmployers = () => {
           {["pending", "approved", "rejected"].map((status) => (
             <button
               key={status}
-              onClick={() => {
-                setStatusFilter(status);
-                setLoading(true);
-              }}
+              onClick={() => setStatusFilter(status)}
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                 statusFilter === status
                   ? "bg-[#0D3B66] text-white"
@@ -336,11 +249,13 @@ const AdminEmployers = () => {
               {statusFilter.charAt(0).toUpperCase() + statusFilter.slice(1)} Employers
             </h2>
             <p className="text-sm text-gray-500">
-              {employers.length} employer(s)
+              {loading ? "Loading..." : `${employers.length} employer(s)`}
             </p>
           </div>
 
-          {employers.length === 0 ? (
+          {loading ? (
+            <PageSpinner className="py-12" />
+          ) : employers.length === 0 ? (
             <div className="px-6 py-12 text-center text-gray-500">
               <Building2 className="h-12 w-12 text-gray-300 mx-auto mb-3" />
               <p>No {statusFilter} employers found.</p>

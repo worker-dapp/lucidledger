@@ -1,18 +1,66 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import EmployeeNavbar from "../components/EmployeeNavbar";
 import Navbar from "../components/Navbar";
 import Footer from "../components/Footer";
 import TermsChangedNotice from "../components/TermsChangedNotice";
 import RecruiterNotice from "../components/RecruiterNotice";
+import WithdrawnOffer from "../components/WithdrawnOffer";
 import apiService from '../services/api';
 import { sameId } from '../utils/ids';
 import { formatDay } from '../utils/dates';
 import { verificationText } from '../utils/verification';
 import { TERM_LABELS, changedTerms } from '../utils/terms';
 import { useAuth } from "../hooks/useAuth";
-import EmployeeLayout from "../components/EmployeeLayout";
+import { useShowWorkerMenu } from "../hooks/useShowWorkerMenu";
+import PageSpinner from "../components/PageSpinner";
 import { useEmployee } from "../components/EmployeeContext";
+
+// Applications that are over or under way live in the Job Tracker instead.
+const HIDDEN_STATUSES = ['signed', 'deployed', 'declined', 'withdrawn', 'completed'];
+const CHECK_AGAIN_AFTER_MS = 30 * 1000;
+
+const isOffer = (application) => application.application_status === 'accepted';
+
+const fetchApplications = async () => (await apiService.getAppliedJobs()).data || [];
+
+const jobOf = (application) => ({
+  ...application.job,
+  is_saved: application.is_saved,
+  application_status: application.application_status,
+  application_id: application.id,
+  offer_version: application.offer_version,
+  terms_changed: application.terms_changed,
+  withdrawal_reason: application.withdrawal_reason
+});
+
+// The jobs listed under a tab. `applications` is only needed for Applied and Offers.
+const loadJobs = async (tab, applications) => {
+  let jobs;
+  if (tab === 'saved') {
+    jobs = ((await apiService.getSavedJobs()).data || []).map((saved) => ({ ...jobOf(saved), is_saved: true }));
+  } else if (tab === 'applied') {
+    jobs = applications.map(jobOf);
+  } else if (tab === 'offers') {
+    jobs = applications.filter(isOffer).map(jobOf);
+  } else {
+    jobs = (await apiService.getActiveJobPostings()).data || [];
+  }
+  // A withdrawn offer stays under Applied, so the worker sees why and can apply again.
+  return jobs.filter((job) => !HIDDEN_STATUSES.includes(job.application_status)
+    || (tab === 'applied' && job.application_status === 'withdrawn'));
+};
+
+// What the open job should show after a check in the background. Never swap the terms under
+// someone who is reading them: an open offer stays as it is, and so do a job's old terms. If
+// they have changed, signing or applying shows the worker what is different.
+const refreshOpenJob = (open, jobs) => {
+  const fresh = jobs.find((job) => sameId(job.id, open.id));
+  if (!fresh || (open.application_status === 'accepted' && open.application_id)) return open;
+  if (fresh.terms_version === open.terms_version) return { ...open, ...fresh };
+  const { status, is_saved, application_status, application_id, withdrawal_reason } = fresh;
+  return { ...open, status, is_saved, application_status, application_id, withdrawal_reason };
+};
 
 const EmployeeJobsPageInner = () => {
   const { user, primaryWallet, login } = useAuth();
@@ -20,13 +68,17 @@ const EmployeeJobsPageInner = () => {
   const navigate = useNavigate();
   const [jobs, setJobs] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchParams] = useSearchParams();
   const [showJobModal, setShowJobModal] = useState(false);
   const [activeFilter, setActiveFilter] = useState('all'); // 'all', 'saved', 'applied', 'offers'
   const [processingJobId, setProcessingJobId] = useState(null); // Track which job is being processed
-  const employeeLoaded = employeeData !== null || !user;
+  const showWorkerMenu = useShowWorkerMenu();
+  // The tab the jobs on screen belong to. Until it is the open tab, its list is still loading.
+  const [loadedFilter, setLoadedFilter] = useState(null);
+  const listLoading = loadedFilter !== activeFilter;
+  const latestFetch = useRef(0);
+  const lastCheck = useRef(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [locationFilter, setLocationFilter] = useState('');
   const [jobTypeFilter, setJobTypeFilter] = useState('');
@@ -48,24 +100,13 @@ const EmployeeJobsPageInner = () => {
     setChangesConfirmed(false);
   }, [selectedJob?.id, selectedJob?.offer_version]);
 
-  // Fetch jobs when employee data is loaded or filter changes
+  // Wait until we know who is asking, so the jobs load once with their own flags and not
+  // first as a visitor's.
   useEffect(() => {
-    if (!employeeLoaded) {
-      return;
-    }
-
-    if (user && !employeeData) {
-      return;
-    }
-
-    if (employeeData) {
-      fetchJobs(employeeData.id);
-    } else {
-      // Load jobs without employee context if not logged in
-      fetchJobs(null);
-    }
+    if (profileLoading) return;
+    fetchJobs();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchJobs runs on filter/employee change by design; its identity is stable and adding it wouldn't change behavior
-  }, [employeeData, activeFilter, employeeLoaded, user]);
+  }, [profileLoading, employeeData?.id, activeFilter]);
 
   useEffect(() => {
     const fetchOffersCount = async () => {
@@ -75,12 +116,7 @@ const EmployeeJobsPageInner = () => {
       }
 
       try {
-        const response = await apiService.getAppliedJobs();
-        const data = response.data || [];
-        const count = data.filter(app =>
-          app.application_status === 'accepted'
-        ).length;
-        setOffersCount(count);
+        setOffersCount((await fetchApplications()).filter(isOffer).length);
       } catch (err) {
         console.error('Error fetching offers count:', err);
         setOffersCount(0);
@@ -88,25 +124,46 @@ const EmployeeJobsPageInner = () => {
     };
 
     fetchOffersCount();
-  }, [employeeData]);
+  }, [employeeData?.id]);
+
+  // When the worker comes back to this page, look for new offers and other changes without
+  // disturbing what they are reading. Anything they do meanwhile (`busy`, another tab) drops
+  // the answer, as it may be out of date by then.
+  const busy = signing || declining || processingJobId !== null;
+  useEffect(() => {
+    if (!employeeData?.id || listLoading || busy) return;
+    let dropped = false;
+
+    const check = async () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastCheck.current < CHECK_AGAIN_AFTER_MS) return;
+      lastCheck.current = Date.now();
+      try {
+        const applications = await fetchApplications();
+        const latest = await loadJobs(activeFilter, applications);
+        if (dropped) return;
+        setOffersCount(applications.filter(isOffer).length);
+        setJobs(latest);
+        setSelectedJob((open) => (open ? refreshOpenJob(open, latest) : latest[0] || null));
+      } catch (err) {
+        console.error('Error checking for new offers:', err); // the page stays as it was
+      }
+    };
+
+    // Coming back from another tab, or from another window.
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    return () => {
+      dropped = true;
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('focus', check);
+    };
+  }, [employeeData?.id, activeFilter, listLoading, busy]);
 
   // Handle search query from URL
+  const urlSearchQuery = searchParams.get('search');
   useEffect(() => {
-    const urlSearchQuery = searchParams.get('search');
-    if (urlSearchQuery) {
-      setSearchQuery(urlSearchQuery);
-      if (jobs.length > 0) {
-        const filteredJobs = jobs.filter(job =>
-          job.title.toLowerCase().includes(urlSearchQuery.toLowerCase()) ||
-          job.company_name.toLowerCase().includes(urlSearchQuery.toLowerCase()) ||
-          job.location.toLowerCase().includes(urlSearchQuery.toLowerCase())
-        );
-        if (filteredJobs.length > 0) {
-          setSelectedJob(filteredJobs[0]);
-        }
-      }
-    }
-  }, [searchParams, jobs]);
+    if (urlSearchQuery) setSearchQuery(urlSearchQuery);
+  }, [urlSearchQuery]);
 
   // Handle post-auth pending actions
   useEffect(() => {
@@ -134,71 +191,32 @@ const EmployeeJobsPageInner = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot pending-action handler; the apply/save handlers are intentionally omitted so it runs only on the listed deps
   }, [employeeData, jobs, searchParams, navigate]);
 
-  const fetchJobs = async (employeeId = null) => {
+  const fetchJobs = async () => {
+    // Only the latest request may fill the page, in case an earlier tab answers last.
+    const fetchId = ++latestFetch.current;
     try {
-      setLoading(true);
+      const applications = ['applied', 'offers'].includes(activeFilter) ? await fetchApplications() : null;
+      const visibleJobs = await loadJobs(activeFilter, applications);
+      if (fetchId !== latestFetch.current) return;
+      if (applications) setOffersCount(applications.filter(isOffer).length);
       setError(null);
-
-      let data = [];
-
-      // Fetch based on active filter
-      if (activeFilter === 'all') {
-        // Get all ACTIVE job postings with application status if logged in
-        const response = await apiService.getActiveJobPostings();
-        data = response.data || [];
-      } else if (activeFilter === 'saved' && employeeId) {
-        // Get only saved jobs for this employee
-        const response = await apiService.getSavedJobs();
-        data = response.data || [];
-        // Extract job data from application records
-        data = data.map(app => ({
-          ...app.job,
-          is_saved: true,
-          application_status: app.application_status,
-          application_id: app.id
-        }));
-      } else if (activeFilter === 'applied' && employeeId) {
-        // Get only applied jobs for this employee
-        const response = await apiService.getAppliedJobs();
-        data = response.data || [];
-        // Extract job data from application records
-        data = data.map(app => ({
-          ...app.job,
-          is_saved: app.is_saved,
-          application_status: app.application_status,
-          application_id: app.id
-        }));
-      } else if (activeFilter === 'offers' && employeeId) {
-        // Get accepted offers for this employee
-        const response = await apiService.getAppliedJobs();
-        data = response.data || [];
-        // Filter for accepted status
-        data = data
-          .filter(app => app.application_status === 'accepted')
-          .map(app => ({
-            ...app.job,
-            is_saved: app.is_saved,
-            application_status: app.application_status,
-            application_id: app.id,
-            offer_version: app.offer_version,
-            terms_changed: app.terms_changed
-          }));
-      }
-      
-      const visibleJobs = (data || []).filter(job => !['signed', 'deployed', 'declined', 'withdrawn', 'completed'].includes(job.application_status));
       setJobs(visibleJobs);
-      if (visibleJobs.length > 0) {
-        setSelectedJob(visibleJobs[0]);
-      } else {
-        setSelectedJob(null);
-      }
+      // Stay on the job they are reading if it is still in the list.
+      const search = (urlSearchQuery || '').toLowerCase();
+      const firstMatch = search && visibleJobs.find((job) =>
+        [job.title, job.company_name, job.location].some((text) => text?.toLowerCase().includes(search)));
+      setSelectedJob((current) =>
+        visibleJobs.find((job) => sameId(job.id, current?.id)) || firstMatch || visibleJobs[0] || null);
     } catch (err) {
+      if (fetchId !== latestFetch.current) return;
       console.error('API Error:', err);
       setError('Failed to load jobs. Please try again later.');
       setJobs([]);
       setSelectedJob(null);
     } finally {
-      setLoading(false);
+      if (fetchId === latestFetch.current) {
+        setLoadedFilter(activeFilter);
+      }
     }
   };
 
@@ -249,7 +267,7 @@ const EmployeeJobsPageInner = () => {
         
         // If on saved filter, refetch to update the list
         if (activeFilter === 'saved') {
-          await fetchJobs(employeeId);
+          await fetchJobs();
         } else {
           // Update local state
           setJobs(jobs.map(j => 
@@ -320,11 +338,11 @@ const EmployeeJobsPageInner = () => {
       
       // If on saved filter, refetch to remove the job from saved list
       if (activeFilter === 'saved') {
-        await fetchJobs(employeeId);
+        await fetchJobs();
       }
       // If on applied or offers filter, refetch to update the list
       else if (activeFilter === 'applied' || activeFilter === 'offers') {
-        await fetchJobs(employeeId);
+        await fetchJobs();
       } else {
         // Update local state - mark as applied and unsaved
         setJobs(jobs.map(j => 
@@ -491,31 +509,20 @@ const EmployeeJobsPageInner = () => {
   const uniqueLocations = [...new Set(jobs.map(job => job.location).filter(Boolean))];
   const uniqueJobTypes = [...new Set(jobs.map(job => job.job_type).filter(Boolean))];
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        {user ? <EmployeeNavbar /> : <Navbar />}
-        <div className={`flex items-center justify-center h-96 ${user ? 'pt-32' : 'pt-8'}`}>
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#EE964B] mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading jobs...</p>
-          </div>
-        </div>
-        <Footer />
-      </div>
-    );
-  }
-
   if (error) {
     return (
       <div className="min-h-screen bg-gray-50">
-        {user ? <EmployeeNavbar /> : <Navbar />}
-        <div className={`flex items-center justify-center h-96 ${user ? 'pt-32' : 'pt-8'}`}>
+        {showWorkerMenu ? <EmployeeNavbar /> : <Navbar />}
+        <div className={`flex items-center justify-center h-96 ${showWorkerMenu ? 'pt-32' : 'pt-8'}`}>
           <div className="text-center">
             <div className="text-red-500 text-6xl mb-4">⚠️</div>
             <p className="text-gray-600">{error}</p>
             <button
-              onClick={fetchJobs}
+              onClick={() => {
+                setLoadedFilter(null);
+                setError(null);
+                fetchJobs();
+              }}
               className="mt-4 bg-[#EE964B] text-white px-6 py-2 rounded-lg hover:bg-[#d97b33] transition-all"
             >
               Try Again
@@ -529,12 +536,12 @@ const EmployeeJobsPageInner = () => {
 
   return (
     <div className="h-screen bg-gray-50 flex flex-col overflow-hidden">
-      {user ? <EmployeeNavbar /> : <Navbar />}
+      {showWorkerMenu ? <EmployeeNavbar /> : <Navbar />}
 
-      <div className={`flex-1 flex flex-col ${user ? 'pt-32' : 'pt-20'} overflow-hidden`}>
+      <div className={`flex-1 flex flex-col ${showWorkerMenu ? 'pt-32' : 'pt-20'} overflow-hidden`}>
 
         {/* Demo Mode Info Banner */}
-        {isDemoMode && showDemoInfo && user && (
+        {isDemoMode && showDemoInfo && showWorkerMenu && (
           <div className="bg-blue-50 border-l-4 border-blue-500 p-4 mx-4 mt-4 relative flex-shrink-0">
             <button
               onClick={() => setShowDemoInfo(false)}
@@ -659,7 +666,7 @@ const EmployeeJobsPageInner = () => {
 
               {/* Results count */}
               <div className="text-xs text-gray-500">
-                Showing {filteredJobs.length} of {jobs.length} jobs
+                {listLoading ? 'Loading...' : `Showing ${filteredJobs.length} of ${jobs.length} jobs`}
               </div>
             </div>
 
@@ -675,7 +682,7 @@ const EmployeeJobsPageInner = () => {
               >
                 All Jobs
               </button>
-              {user && (
+              {showWorkerMenu && (
                 <>
                   <button
                     onClick={() => setActiveFilter('saved')}
@@ -718,7 +725,9 @@ const EmployeeJobsPageInner = () => {
               )}
             </div>
             
-            {filteredJobs.length === 0 ? (
+            {listLoading ? (
+              <PageSpinner className="py-8" />
+            ) : filteredJobs.length === 0 ? (
               <div className="text-center py-8">
                 <div className="text-gray-400 text-6xl mb-4">
                   {(searchQuery || locationFilter || jobTypeFilter) ? '🔍' : '📋'}
@@ -768,6 +777,7 @@ const EmployeeJobsPageInner = () => {
                             job.application_status === 'accepted' ? 'bg-green-100 text-green-800' :
                             job.application_status === 'rejected' ? 'bg-red-100 text-red-800' :
                             job.application_status === 'declined' ? 'bg-amber-100 text-amber-800' :
+                            job.application_status === 'withdrawn' ? 'bg-orange-100 text-orange-800' :
                             job.application_status === 'pending' ? 'bg-blue-100 text-blue-800' :
                             job.application_status === 'signed' ? 'bg-purple-100 text-purple-800' :
                             job.application_status === 'deployed' ? 'bg-emerald-100 text-emerald-800' :
@@ -777,6 +787,7 @@ const EmployeeJobsPageInner = () => {
                               ? (activeFilter === 'applied' ? 'Offer Made' : 'Accepted')
                               : job.application_status === 'rejected' ? 'Rejected'
                               : job.application_status === 'declined' ? 'Declined'
+                              : job.application_status === 'withdrawn' ? 'Offer withdrawn'
                               : job.application_status === 'pending'
                               ? (activeFilter === 'applied' ? 'Under Review' : 'Applied')
                               : job.application_status === 'signed' ? 'Signed'
@@ -813,7 +824,7 @@ const EmployeeJobsPageInner = () => {
           {/* Right Side - Job Details (wide) - Hidden on mobile */}
           <div className="hidden lg:block col-span-12 lg:col-span-8 bg-white p-3 sm:p-4 lg:p-6 overflow-y-auto">
             
-            {selectedJob ? (
+            {listLoading ? null : selectedJob ? (
               <div className="space-y-6">
                 {/* Header */}
                 <div className="border-b border-gray-200 pb-4 text-center">
@@ -923,7 +934,7 @@ const EmployeeJobsPageInner = () => {
                   </div>
                 )}
 
-                {!selectedJob.application_status && (
+                {(!selectedJob.application_status || selectedJob.application_status === 'withdrawn') && (
                   <TermsChangedNotice
                     title="This job has changed since you opened the page"
                     beforeLabel="Before"
@@ -1011,6 +1022,12 @@ const EmployeeJobsPageInner = () => {
                         Offer Declined
                       </span>
                     </div>
+                  ) : selectedJob.application_status === 'withdrawn' ? (
+                    <WithdrawnOffer
+                      job={selectedJob}
+                      processing={processingJobId === selectedJob.id}
+                      onApply={() => handleApplyToJob(selectedJob)}
+                    />
                   ) : selectedJob.application_status === 'pending' || selectedJob.application_status === 'rejected' ? (
                     <div className="w-full text-center py-3">
                       <span className={`inline-block px-4 py-2 rounded-lg text-sm font-medium ${
@@ -1221,7 +1238,7 @@ const EmployeeJobsPageInner = () => {
                   </div>
                 )}
 
-                {!selectedJob.application_status && (
+                {(!selectedJob.application_status || selectedJob.application_status === 'withdrawn') && (
                   <TermsChangedNotice
                     title="This job has changed since you opened the page"
                     beforeLabel="Before"
@@ -1307,6 +1324,12 @@ const EmployeeJobsPageInner = () => {
                         Offer Declined
                       </span>
                     </div>
+                  ) : selectedJob.application_status === 'withdrawn' ? (
+                    <WithdrawnOffer
+                      job={selectedJob}
+                      processing={processingJobId === selectedJob.id}
+                      onApply={() => handleApplyToJob(selectedJob)}
+                    />
                   ) : selectedJob.application_status === 'pending' || selectedJob.application_status === 'rejected' ? (
                     <div className="w-full text-center py-3">
                       <span className={`inline-block px-4 py-2 rounded-lg text-sm font-medium ${

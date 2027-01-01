@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle,
   Clock,
@@ -15,6 +15,7 @@ import { useEmployer } from "../components/EmployerContext";
 import apiService from "../services/api";
 import ContractCheck from "../components/ContractCheck";
 import PendingNotice from "../components/PendingNotice";
+import PageSpinner from "../components/PageSpinner";
 import {
   getContractState,
   approveAndPay,
@@ -43,8 +44,15 @@ const WorkforceDashboard = () => {
   const { user, smartWalletClient, smartWalletAddress } = useAuth();
   const { employerId } = useEmployer();
   const [contracts, setContracts] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("all");
+  // The filter the contracts on screen were loaded for. While it differs from the chosen one, the
+  // table shows a spinner; reloading after an action leaves it in place.
+  const [loadedFilter, setLoadedFilter] = useState(null);
+  const listLoading = loadedFilter !== statusFilter;
+  const latestFetch = useRef(0);
+  // Reload with whatever filter is chosen by then, which may have changed during a slow action.
+  const [reloads, setReloads] = useState(0);
+  const reload = () => setReloads((n) => n + 1);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedContract, setSelectedContract] = useState(null);
   const [oracleVerifications, setOracleVerifications] = useState([]);
@@ -85,27 +93,27 @@ const WorkforceDashboard = () => {
       return;
     }
 
-    setLoading(true);
+    const fetchId = ++latestFetch.current;
     setErrorMessage("");
 
     try {
       const response = await apiService.getDeployedContracts(employerId, statusFilter);
       const data = response?.data || [];
+      if (fetchId !== latestFetch.current) return; // another filter was chosen since
       setContracts(data);
-      if (data.length > 0 && !selectedContract) {
-        setSelectedContract(data[0]);
-      }
+      setSelectedContract((current) => current || data[0] || null);
     } catch (error) {
+      if (fetchId !== latestFetch.current) return;
+      if (listLoading) setContracts([]); // they belong to the previous filter
       setErrorMessage(error.message || "Failed to load contracts");
-    } finally {
-      setLoading(false);
     }
+    setLoadedFilter(statusFilter);
   };
 
   useEffect(() => {
     fetchContracts();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refetches on employer/status change by design; fetchContracts identity is stable
-  }, [employerId, statusFilter]);
+  }, [employerId, statusFilter, reloads]);
 
   useEffect(() => {
     const fetchDetails = async () => {
@@ -141,7 +149,7 @@ const WorkforceDashboard = () => {
     const { id } = selectedContract;
     apiService.catchUpContract(id).then(async ({ data }) => {
       if (data.result !== "updated") return;
-      fetchContracts();
+      reload();
       if (left) return;
       showResult(data);
       setActionMessage(`Our record of this contract was out of date, so we updated it from the blockchain. It is now ${data.contract.status}.`);
@@ -245,7 +253,7 @@ const WorkforceDashboard = () => {
       } else if (recorded.data.result === "waiting") {
         setActionMessage("Payment sent. We're waiting to confirm it on the blockchain.");
       } else {
-        setActionMessage(`Payment released (gas-free)! View on-chain: ${result.basescanUrl}`);
+        setActionMessage("Payment completed. The money has been released to the worker. To see it on the blockchain, use the Contract Address link above.");
       }
 
       // Refresh blockchain state
@@ -255,7 +263,7 @@ const WorkforceDashboard = () => {
       // selected, or the message above would disappear with it.
       setPermissions((current) => current && { ...current, canApprove: false, canDispute: false });
       if (recorded) showResult(recorded.data);
-      fetchContracts();
+      reload();
     } catch (error) {
       setActionMessage(`Error: ${parseAAError(error)}`);
     } finally {
@@ -291,7 +299,7 @@ const WorkforceDashboard = () => {
         showResult(data);
         setActionMessage(data.result === "waiting"
           ? "Dispute raised and money frozen. We're waiting to confirm it on the blockchain."
-          : `Dispute raised (gas-free). Funds frozen. View on-chain: ${result.basescanUrl}`);
+          : "Dispute raised and money frozen. To see it on the blockchain, use the Contract Address link above.");
       } catch (recordError) {
         setActionMessage(
           `Error: the dispute was raised and the money is frozen, but it wasn't recorded: ${recordError.message} Contact support with this transaction: ${result.txHash}`
@@ -299,7 +307,7 @@ const WorkforceDashboard = () => {
       }
 
       getContractState(selectedContract.contract_address).then(setBlockchainState).catch(() => {});
-      fetchContracts();
+      reload();
     } catch (error) {
       setActionMessage(`Error: ${parseAAError(error)}`);
     } finally {
@@ -316,7 +324,7 @@ const WorkforceDashboard = () => {
     setTxStep(TxSteps.IDLE);
 
     try {
-      const result = await topUpEscrow({
+      await topUpEscrow({
         user,
         smartWalletClient,
         contractAddress: selectedContract.contract_address,
@@ -324,7 +332,7 @@ const WorkforceDashboard = () => {
         onStatusChange: handleTxStatusChange,
       });
 
-      setActionMessage(`Escrow topped up (gas-free)! Added ${topUpAmount} USDC. View on-chain: ${result.basescanUrl}`);
+      setActionMessage(`Added ${topUpAmount} USDC to the escrow. To see it on the blockchain, use the Contract Address link above.`);
       setShowTopUpModal(false);
       setTopUpAmount("");
 
@@ -371,14 +379,6 @@ const WorkforceDashboard = () => {
     return contract?.contract_address && !contract.contract_address.startsWith("0x00");
   };
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-96">
-        <div className="text-gray-600">Loading...</div>
-      </div>
-    );
-  }
-
   if (!employerId) {
     return (
       <div className="flex items-center justify-center h-96">
@@ -386,6 +386,8 @@ const WorkforceDashboard = () => {
       </div>
     );
   }
+
+  if (!loadedFilter) return <PageSpinner />;
 
   return (
     <main className="container mx-auto">
@@ -464,7 +466,7 @@ const WorkforceDashboard = () => {
                 <h2 className="text-lg font-semibold text-[#0D3B66]">
                   {statusFilter === "all" ? "All Contracts" : `${statusFilter.charAt(0).toUpperCase() + statusFilter.slice(1)} Contracts`}
                 </h2>
-                <p className="text-sm text-gray-500">Showing {filteredContracts.length} contracts</p>
+                <p className="text-sm text-gray-500">{listLoading ? "Loading..." : `Showing ${filteredContracts.length} contracts`}</p>
               </div>
             </div>
             <div className="overflow-x-auto">
@@ -478,7 +480,10 @@ const WorkforceDashboard = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredContracts.map((contract) => {
+                  {listLoading && (
+                    <tr><td colSpan={4}><PageSpinner className="py-12" /></td></tr>
+                  )}
+                  {!listLoading && filteredContracts.map((contract) => {
                     const employeeName = `${contract?.employee?.first_name || ""} ${contract?.employee?.last_name || ""}`.trim();
                     const hasRealContract = isRealContract(contract);
 
@@ -526,7 +531,7 @@ const WorkforceDashboard = () => {
                       </tr>
                     );
                   })}
-                  {filteredContracts.length === 0 && (
+                  {!listLoading && filteredContracts.length === 0 && (
                     <tr>
                       <td colSpan={4} className="px-6 py-6 text-center text-gray-500">
                         No contracts found for this filter.
@@ -549,7 +554,7 @@ const WorkforceDashboard = () => {
                     key={`pending-${selectedContract.id}`}
                     contract={selectedContract}
                     viewer="employer"
-                    onChecked={(message, data) => { setActionMessage(message); showResult(data); fetchContracts(); }}
+                    onChecked={(message, data) => { setActionMessage(message); showResult(data); reload(); }}
                   />
                 </div>
                 <div className="space-y-3 text-sm text-gray-700">
@@ -737,7 +742,8 @@ const WorkforceDashboard = () => {
                       </div>
                     )}
 
-                    {blockchainState?.state === ContractState.Completed && (
+                    {/* Not while a message says the same: paying would show two green boxes. */}
+                    {blockchainState?.state === ContractState.Completed && (!actionMessage || actionMessage.startsWith("Error")) && (
                       <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm">
                         <p className="text-green-800 font-medium">Payment completed</p>
                         <p className="text-green-700 text-xs mt-1">
@@ -749,7 +755,7 @@ const WorkforceDashboard = () => {
                 )}
 
                 {actionMessage && (
-                  <div className={`mt-3 text-xs p-2 rounded ${
+                  <div className={`mt-3 text-xs p-2 rounded break-words ${
                     actionMessage.startsWith("Error") ? "bg-red-50 text-red-700" : "bg-green-50 text-green-700"
                   }`}>
                     {actionMessage}

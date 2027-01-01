@@ -24,6 +24,9 @@ export const ROLE_LABEL = {
 export const getStoredRole = () =>
   localStorage.getItem('persistedUserRole') || localStorage.getItem('pendingRole') || '';
 
+// Someone was logged in on this browser and has not logged out.
+export const hasKnownLogin = () => !!localStorage.getItem('persistedUserRole');
+
 // The login has this role: remember it, and forget whatever was clicked on the way in.
 export const rememberRole = (role) => {
   localStorage.setItem('persistedUserRole', role);

@@ -10,7 +10,6 @@ import {
   Shield,
   XCircle,
 } from "lucide-react";
-import apiService from "../services/api";
 import { getOnChainAdminAddress, registerOracle, removeOracle, getRegisteredOracle } from "../contracts/adminUtils";
 import { useAuth } from "../hooks/useAuth";
 import { parseAAError } from "../contracts/aaClient";
@@ -19,9 +18,7 @@ import LogoutButton from "../components/LogoutButton";
 const FACTORY_ADDRESS = import.meta.env.VITE_FACTORY_ADDRESS || "";
 
 const AdminDeployFactory = () => {
-  const { user, login, smartWalletAddress, smartWalletClient } = useAuth();
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [adminCheckComplete, setAdminCheckComplete] = useState(false);
+  const { smartWalletAddress, smartWalletClient } = useAuth();
   const [onChainAdmin, setOnChainAdmin] = useState(null);
   const [walletMismatch, setWalletMismatch] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -37,28 +34,6 @@ const AdminDeployFactory = () => {
   const [removing, setRemoving] = useState(null); // oracle type currently being removed
   const [removeResult, setRemoveResult] = useState(null);
   const [removeError, setRemoveError] = useState(null);
-
-  const userEmail = user?.email?.address?.toLowerCase() || "";
-
-  // Admin check
-  useEffect(() => {
-    const checkAdminStatus = async () => {
-      if (!user && !smartWalletAddress) {
-        setAdminCheckComplete(true);
-        return;
-      }
-      try {
-        const response = await apiService.getAllMediators();
-        if (response.success) setIsAdmin(true);
-      } catch (err) {
-        if (err.status !== 403) console.error("Error checking admin status:", err);
-        setIsAdmin(false);
-      } finally {
-        setAdminCheckComplete(true);
-      }
-    };
-    checkAdminStatus();
-  }, [user, smartWalletAddress]);
 
   // Fetch on-chain admin
   useEffect(() => {
@@ -143,55 +118,6 @@ const AdminDeployFactory = () => {
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
-
-  if (!adminCheckComplete) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="flex items-center gap-3 text-gray-600">
-          <Loader2 className="h-6 w-6 animate-spin" />
-          Checking authorization...
-        </div>
-      </div>
-    );
-  }
-
-  if (!user && !smartWalletAddress) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white rounded-xl border border-gray-200 p-8 max-w-md text-center">
-          <Shield className="h-12 w-12 text-blue-500 mx-auto mb-4" />
-          <h1 className="text-xl font-semibold text-gray-800 mb-2">Administrator Login</h1>
-          <p className="text-gray-600 mb-6">Sign in to deploy a new factory contract.</p>
-          <button
-            onClick={login}
-            className="px-4 py-2 bg-[#0D3B66] text-white rounded-lg hover:bg-[#0a2d4d] transition-colors"
-          >
-            Sign In
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!isAdmin) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white rounded-xl border border-red-200 p-8 max-w-md text-center">
-          <XCircle className="h-12 w-12 text-red-500 mx-auto mb-4" />
-          <h1 className="text-xl font-semibold text-gray-800 mb-2">Access Denied</h1>
-          <p className="text-gray-600 mb-4">This page is only accessible to platform administrators.</p>
-          <div className="bg-gray-50 rounded-lg p-3 text-sm mb-4">
-            <p className="text-gray-500 mb-1">Your email:</p>
-            <p className="font-mono text-xs text-gray-700 break-all">{userEmail || "Not available"}</p>
-          </div>
-          <LogoutButton className="flex items-center gap-2 px-4 py-2 mx-auto text-sm text-gray-600 hover:text-gray-800 hover:bg-gray-100 rounded-lg transition-colors border border-gray-200">
-            <LogOut className="h-4 w-4" />
-            Sign Out & Try Another Account
-          </LogoutButton>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-gray-50">
