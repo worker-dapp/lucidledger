@@ -441,6 +441,7 @@ VITE_DEMO_MODE=true
 - Amber warning banner on authenticated pages
 - Beta notice on landing page
 - Info banner on job search about testing with multiple accounts
+- No automatic logout
 
 **Backend** (`DEMO_MODE=true`):
 - General demo-related features
@@ -536,7 +537,8 @@ const result = await sendSponsoredTransaction({
 - **Smart Wallets**: Users have smart contract wallets via Privy, not EOAs
 - **Gas-Free UX**: All gas paid by platform paymaster
 - **Payment currency**: USDC on Base Sepolia (6 decimals)
-- **Idle timeout**: 13 min idle + 2 min warning before auto-logout
+- **Idle timeout**: 13 min idle + 2 min warning before auto-logout, for any role. Off when
+  `VITE_DEMO_MODE` is `true`. All open tabs share one clock (`hooks/useIdleTimeout.js`)
 - **Build warning**: Large chunk warning (~2.3MB main bundle) is expected
 
 ## Shell Scripting Notes

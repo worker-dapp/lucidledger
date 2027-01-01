@@ -49,12 +49,14 @@ VITE_DEMO_MODE=false
 - Removes dismissible warning banner from authenticated pages
 - Removes beta notice from landing page
 - Enables clean production UI
+- Turns on automatic logout: a warning after 13 minutes without activity, logout after 15
 
 **Verify locally:**
 ```bash
 cd client
 npm run dev
 # Browse the site and confirm no demo banners appear
+# Log in, leave it alone for 15 minutes, and confirm you are logged out
 ```
 
 ### Step 2: Enable Search Engine Indexing

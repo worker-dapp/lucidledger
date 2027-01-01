@@ -13,7 +13,7 @@ import ContractFactory from "./EmployerPages/ContractFactory";
 import EmployeeJobsPage from "./EmployeePages/EmployeeJobsPage";
 import JobTracker from "./EmployeePages/JobTracker";
 import SupportCenter from "./EmployeePages/SupportCenter";
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef } from "react";
 import UserProfile from "./pages/UserProfile";
 import EmployerSupportCenter from "./EmployerPages/EmployerSupportCenter";
 import MediatorResolution from "./pages/MediatorResolution";
@@ -55,6 +55,7 @@ const AppContent = () => {
     primaryWallet,
     smartWalletAddress,
     logout,
+    logoutForCertain,
   } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -218,14 +219,16 @@ const AppContent = () => {
     }
   }, [isLoading, isAuthenticated, user, primaryWallet, smartWalletAddress, location.pathname, navigate, hasRedirected, checkingProfile, initialLoadComplete, notice]);
 
-  // Idle timeout — auto-logout after 15 min of inactivity (13 min idle + 2 min warning)
-  const handleIdleTimeout = useCallback(async () => {
-    await logout();
-    navigate('/');
-  }, [logout, navigate]);
+  // Automatic logout after 15 minutes without activity (a warning at 13). Off in demo mode.
+  const [loggingOut, setLoggingOut] = useState(false);
+  const handleIdleTimeout = () => {
+    setLoggingOut(true);
+    logoutForCertain();
+  };
 
   const { showWarning, stayLoggedIn } = useIdleTimeout({
-    enabled: false, // Temporarily disabled for demo
+    enabled: import.meta.env.VITE_DEMO_MODE !== 'true' && isAuthenticated === true && !loggingOut,
+    loggedOut: isLoading === false && isAuthenticated === false,
     onTimeout: handleIdleTimeout,
   });
 
@@ -246,12 +249,13 @@ const AppContent = () => {
     await logout();
   };
 
-  if (!showWarning && !notice) return null;
+  if (!showWarning && !loggingOut && !notice) return null;
 
   return (
     <>
-      {showWarning && (
+      {(showWarning || loggingOut) && (
         <IdleTimeoutWarning
+          loggingOut={loggingOut}
           onStayLoggedIn={stayLoggedIn}
           onLogOut={handleIdleTimeout}
         />
