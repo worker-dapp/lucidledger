@@ -7,7 +7,7 @@ import {
   deployBatchViaFactory,
   checkFactoryConfiguration,
 } from "../../contracts/deployViaFactory";
-import { TxSteps, checkAAConfiguration, parseAAError } from "../../contracts/aaClient";
+import { TxSteps, parseAAError } from "../../contracts/aaClient";
 import { useAuth } from "../../hooks/useAuth";
 import ContractCheck from "../../components/ContractCheck";
 import WithdrawOfferModal from "../../components/WithdrawOfferModal";
@@ -54,22 +54,9 @@ const AwaitingDeploymentTab = ({ employerId }) => {
   const [deployedContracts, setDeployedContracts] = useState([]);
   // Set once the contracts are funded: from then on, trying again would pay twice.
   const [fundsMoved, setFundsMoved] = useState(false);
-  const [configValid, setConfigValid] = useState(true);
-  const [configMissing, setConfigMissing] = useState([]);
-  const [aaConfigValid, setAaConfigValid] = useState(true);
-
-  // Check configuration on mount
-  useEffect(() => {
-    const config = checkFactoryConfiguration();
-    setConfigValid(config.valid);
-    setConfigMissing(config.missing);
-
-    const aaConfig = checkAAConfiguration({ smartWalletClient });
-    setAaConfigValid(aaConfig.valid);
-    if (!aaConfig.valid) {
-      setConfigMissing((prev) => [...prev, ...aaConfig.missing]);
-    }
-  }, [smartWalletClient]);
+  const { valid: configValid, missing: configMissing } = checkFactoryConfiguration();
+  // Privy takes a moment to connect the wallet after the page opens.
+  const walletReady = !!smartWalletClient && !!smartWalletAddress;
 
   const fetchSignedApplications = async () => {
     if (!employerId) {
@@ -170,7 +157,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
       return;
     }
 
-    if (!configValid || !aaConfigValid) {
+    if (!configValid) {
       setMessage("Configuration incomplete. Check environment variables.");
       return;
     }
@@ -304,7 +291,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
   }
 
   // Configuration warning
-  if (!configValid || !aaConfigValid) {
+  if (!configValid) {
     return (
       <div className="bg-amber-50 border border-amber-200 rounded-xl p-6">
         <div className="flex items-start gap-3">
@@ -533,6 +520,11 @@ const AwaitingDeploymentTab = ({ employerId }) => {
 
         <div className="p-4 border-t border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="text-xs text-gray-500">
+            {!walletReady && (
+              <p className="mb-1 text-amber-700">
+                Connecting your wallet. If this message stays, refresh the page.
+              </p>
+            )}
             <p>Contracts deploy to Base Sepolia with USDC escrow.</p>
             <p className="mt-1">
               Need testnet USDC?{" "}
@@ -548,7 +540,7 @@ const AwaitingDeploymentTab = ({ employerId }) => {
           </div>
           <button
             onClick={deploySelected}
-            disabled={selectedIds.size === 0 || deploymentStep !== TxSteps.IDLE || !smartWalletClient || !smartWalletAddress}
+            disabled={selectedIds.size === 0 || deploymentStep !== TxSteps.IDLE || !walletReady}
             className="bg-purple-600 text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-purple-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
             <Rocket className="h-4 w-4" />

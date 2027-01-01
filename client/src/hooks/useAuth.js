@@ -27,8 +27,10 @@ export const useAuth = (linkCallbacks, updateCallbacks) => {
   );
 
   const logout = async () => {
-    APP_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
+    // Privy first: a page that is still open would otherwise see someone logged in with no role,
+    // and briefly send them elsewhere (#70).
     await privyLogout();
+    APP_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
   };
 
   return {

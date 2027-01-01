@@ -37,7 +37,7 @@ const displayName = (mediator) =>
     : mediator.email;
 
 const AdminMediators = () => {
-  const { user, login, smartWalletClient, smartWalletAddress } = useAuth();
+  const { smartWalletClient, smartWalletAddress } = useAuth();
   const [loading, setLoading] = useState(true);
   const [mediators, setMediators] = useState([]);
   const [disputedContracts, setDisputedContracts] = useState([]);
@@ -61,44 +61,10 @@ const AdminMediators = () => {
   // On-chain admin wallet mismatch detection
   const [onChainAdmin, setOnChainAdmin] = useState(null);
   const [walletMismatch, setWalletMismatch] = useState(false);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [adminCheckComplete, setAdminCheckComplete] = useState(false);
-
-  // Get current user's email
-  const userEmail = user?.email?.address?.toLowerCase() || "";
 
   const handleTxStatusChange = ({ message }) => {
     setTxMessage(message);
   };
-
-  // Check admin status server-side by attempting to fetch admin data
-  useEffect(() => {
-    const checkAdminStatus = async () => {
-      // Check if user has a session (wallet or user object)
-      if (!user && !smartWalletAddress) {
-        setAdminCheckComplete(true);
-        return;
-      }
-
-      try {
-        // Attempt to fetch mediators - will fail with 403 if not admin
-        const response = await apiService.getAllMediators();
-        if (response.success) {
-          setIsAdmin(true);
-        }
-      } catch (err) {
-        // 403 means not admin, which is expected for non-admins
-        if (err.status !== 403) {
-          console.error("Error checking admin status:", err);
-        }
-        setIsAdmin(false);
-      } finally {
-        setAdminCheckComplete(true);
-      }
-    };
-
-    checkAdminStatus();
-  }, [user, smartWalletAddress]);
 
   // Fetch on-chain admin address on mount
   useEffect(() => {
@@ -119,19 +85,9 @@ const AdminMediators = () => {
     }
   }, [onChainAdmin, smartWalletAddress]);
 
-  // Fetch mediators and disputed contracts after admin check completes
+  // Fetch mediators and disputed contracts
   useEffect(() => {
     const fetchAdminData = async () => {
-      // Wait for admin check to complete
-      if (!adminCheckComplete) {
-        return;
-      }
-
-      if ((!user && !smartWalletAddress) || !isAdmin) {
-        setLoading(false);
-        return;
-      }
-
       try {
         const [mediatorsResponse, disputesResponse] = await Promise.all([
           apiService.getAllMediators(),
@@ -161,7 +117,7 @@ const AdminMediators = () => {
     };
 
     fetchAdminData();
-  }, [user, smartWalletAddress, isAdmin, adminCheckComplete]);
+  }, []);
 
   const flash = (message) => {
     setSuccess(message);
@@ -332,59 +288,7 @@ const AdminMediators = () => {
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="flex items-center gap-3 text-gray-600">
           <Loader2 className="h-6 w-6 animate-spin" />
-          Checking authorization...
-        </div>
-      </div>
-    );
-  }
-
-  // Show login if no session at all
-  if (!user && !smartWalletAddress) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white rounded-xl border border-gray-200 p-8 max-w-md text-center">
-          <Shield className="h-12 w-12 text-blue-500 mx-auto mb-4" />
-          <h1 className="text-xl font-semibold text-gray-800 mb-2">
-            Administrator Login
-          </h1>
-          <p className="text-gray-600 mb-6">
-            Sign in with your authorized email address to access the admin dashboard.
-          </p>
-          <button
-            onClick={login}
-            className="px-4 py-2 bg-[#0D3B66] text-white rounded-lg hover:bg-[#0a2d4d] transition-colors"
-          >
-            Sign In
-          </button>
-          <p className="text-xs text-gray-400 mt-4">
-            Only authorized administrators can access this page.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!isAdmin) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white rounded-xl border border-red-200 p-8 max-w-md text-center">
-          <XCircle className="h-12 w-12 text-red-500 mx-auto mb-4" />
-          <h1 className="text-xl font-semibold text-gray-800 mb-2">
-            Access Denied
-          </h1>
-          <p className="text-gray-600 mb-4">
-            This page is only accessible to platform administrators.
-          </p>
-          <div className="bg-gray-50 rounded-lg p-3 text-sm mb-4">
-            <p className="text-gray-500 mb-1">Your email:</p>
-            <p className="font-mono text-xs text-gray-700 break-all">
-              {userEmail || "Not available"}
-            </p>
-          </div>
-          <LogoutButton className="flex items-center gap-2 px-4 py-2 mx-auto text-sm text-gray-600 hover:text-gray-800 hover:bg-gray-100 rounded-lg transition-colors border border-gray-200">
-            <LogOut className="h-4 w-4" />
-            Sign Out & Try Another Account
-          </LogoutButton>
+          Loading...
         </div>
       </div>
     );

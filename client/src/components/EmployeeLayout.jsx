@@ -7,9 +7,11 @@ import { EmployeeContext } from "./EmployeeContext";
 // Provides employee data to child pages via context — does NOT render a navbar.
 // Used as a layout route in App.jsx; each page manages its own navbar.
 const EmployeeLayout = ({ children }) => {
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const [employeeData, setEmployeeData] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // The login whose profile has been asked for. Until it is this one, we are still loading.
+  const [loadedFor, setLoadedFor] = useState(null);
+  const isLoading = authLoading || (!!user && loadedFor !== user.id);
   const isFetchingRef = React.useRef(false);
 
   // Fetch employee profile once — shared with all child pages via EmployeeContext.
@@ -21,14 +23,13 @@ const EmployeeLayout = ({ children }) => {
       if (!user) return;
       if (isFetchingRef.current) return;
       isFetchingRef.current = true;
-      setIsLoading(true);
       try {
         const response = await apiService.getMyEmployeeProfile();
         if (response?.data) setEmployeeData(response.data);
       } catch (err) {
         console.error("Error fetching employee data:", err);
       } finally {
-        setIsLoading(false);
+        setLoadedFor(user.id);
         isFetchingRef.current = false;
       }
     };

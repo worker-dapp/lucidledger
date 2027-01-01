@@ -35,6 +35,7 @@ import { useAuth } from "./hooks/useAuth";
 import { useIdleTimeout } from "./hooks/useIdleTimeout";
 import IdleTimeoutWarning from "./components/IdleTimeoutWarning";
 
+import AdminGate from "./components/AdminGate";
 import ProtectedRoute from "./components/ProtectedRoute";
 import WrongRoleNotice from "./components/WrongRoleNotice";
 import { ROLE_HOME, rememberRole, resolveLanding, startSignup } from "./utils/roles";
@@ -407,11 +408,11 @@ const App = () => {
               <Route path="/recruiter-profile" element={<RecruiterProfile />} />
             </Route>
 
-            {/* Admin Routes - Self-validate via ADMIN_EMAILS */}
-            <Route path="/admin" element={<AdminDashboard />} />
-            <Route path="/admin/employers" element={<AdminEmployers />} />
-            <Route path="/admin/mediators" element={<AdminMediators />} />
-            <Route path="/admin/deploy-factory" element={<AdminDeployFactory />} />
+            {/* Admin Routes - AdminGate asks the server (ADMIN_EMAILS) */}
+            <Route path="/admin" element={<AdminGate><AdminDashboard /></AdminGate>} />
+            <Route path="/admin/employers" element={<AdminGate><AdminEmployers /></AdminGate>} />
+            <Route path="/admin/mediators" element={<AdminGate><AdminMediators /></AdminGate>} />
+            <Route path="/admin/deploy-factory" element={<AdminGate><AdminDeployFactory /></AdminGate>} />
 
             {/* 404 - Must be last */}
             <Route path="*" element={<h1>404 - Not Found</h1>} />

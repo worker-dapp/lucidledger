@@ -22,16 +22,18 @@ import { TxSteps, parseAAError } from "../contracts/aaClient";
 import { useAuth } from "../hooks/useAuth";
 import { recordWithRetry } from "../utils/record";
 import LogoutButton from "../components/LogoutButton";
+import PageSpinner from "../components/PageSpinner";
 
 const BASESCAN_URL = import.meta.env.VITE_BASESCAN_URL || "https://base-sepolia.blockscout.com";
 
 const MediatorResolution = () => {
-  const { user, isAuthenticated, login, smartWalletClient, smartWalletAddress } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, login, smartWalletClient, smartWalletAddress } = useAuth();
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [isPending, setIsPending] = useState(false);
   const [mediatorData, setMediatorData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [checkedUserId, setCheckedUserId] = useState(null); // the login the answer below is for
   const [disputedContracts, setDisputedContracts] = useState([]);
+  const [disputesLoading, setDisputesLoading] = useState(true);
   const [selectedContract, setSelectedContract] = useState(null);
   const [blockchainState, setBlockchainState] = useState(null);
   const [resolving, setResolving] = useState(false);
@@ -54,9 +56,9 @@ const MediatorResolution = () => {
   useEffect(() => {
     const checkAuthorization = async () => {
       setIsPending(false);
-      if (!isAuthenticated) {
+      if (!isAuthenticated || !user?.id) {
         setIsAuthorized(false);
-        setLoading(false);
+        setCheckedUserId(null);
         return;
       }
 
@@ -73,7 +75,7 @@ const MediatorResolution = () => {
         console.error("Error checking mediator status:", error);
         setIsAuthorized(false);
       } finally {
-        setLoading(false);
+        setCheckedUserId(user.id);
       }
     };
 
@@ -94,6 +96,8 @@ const MediatorResolution = () => {
       } catch (error) {
         console.error("Error fetching disputed contracts:", error);
         setDisputedContracts([]);
+      } finally {
+        setDisputesLoading(false);
       }
     };
 
@@ -216,7 +220,7 @@ const MediatorResolution = () => {
     }
   };
 
-  if (loading) {
+  if (authLoading || (isAuthenticated && (!user || checkedUserId !== user.id))) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="flex items-center gap-3 text-gray-600">
@@ -361,11 +365,13 @@ const MediatorResolution = () => {
                 Pending Disputes
               </h2>
               <p className="text-sm text-gray-500">
-                {disputedContracts.length} dispute(s) awaiting resolution
+                {disputesLoading ? "Loading..." : `${disputedContracts.length} dispute(s) awaiting resolution`}
               </p>
             </div>
 
-            {disputedContracts.length === 0 ? (
+            {disputesLoading ? (
+              <PageSpinner className="py-12" />
+            ) : disputedContracts.length === 0 ? (
               <div className="px-6 py-12 text-center text-gray-500">
                 <CheckCircle className="h-12 w-12 text-green-400 mx-auto mb-3" />
                 <p>No pending disputes.</p>

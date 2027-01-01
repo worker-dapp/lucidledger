@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import EmployeeNavbar from "../components/EmployeeNavbar";
 import Navbar from "../components/Navbar";
@@ -11,7 +11,8 @@ import { formatDay } from '../utils/dates';
 import { verificationText } from '../utils/verification';
 import { TERM_LABELS, changedTerms } from '../utils/terms';
 import { useAuth } from "../hooks/useAuth";
-import EmployeeLayout from "../components/EmployeeLayout";
+import { useShowWorkerMenu } from "../hooks/useShowWorkerMenu";
+import PageSpinner from "../components/PageSpinner";
 import { useEmployee } from "../components/EmployeeContext";
 
 const EmployeeJobsPageInner = () => {
@@ -20,13 +21,16 @@ const EmployeeJobsPageInner = () => {
   const navigate = useNavigate();
   const [jobs, setJobs] = useState([]);
   const [selectedJob, setSelectedJob] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [searchParams] = useSearchParams();
   const [showJobModal, setShowJobModal] = useState(false);
   const [activeFilter, setActiveFilter] = useState('all'); // 'all', 'saved', 'applied', 'offers'
   const [processingJobId, setProcessingJobId] = useState(null); // Track which job is being processed
-  const employeeLoaded = employeeData !== null || !user;
+  const showWorkerMenu = useShowWorkerMenu();
+  // The tab the jobs on screen belong to. Until it is the open tab, its list is still loading.
+  const [loadedFilter, setLoadedFilter] = useState(null);
+  const listLoading = loadedFilter !== activeFilter;
+  const latestFetch = useRef(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [locationFilter, setLocationFilter] = useState('');
   const [jobTypeFilter, setJobTypeFilter] = useState('');
@@ -48,24 +52,13 @@ const EmployeeJobsPageInner = () => {
     setChangesConfirmed(false);
   }, [selectedJob?.id, selectedJob?.offer_version]);
 
-  // Fetch jobs when employee data is loaded or filter changes
+  // Wait until we know who is asking, so the jobs load once with their own flags and not
+  // first as a visitor's.
   useEffect(() => {
-    if (!employeeLoaded) {
-      return;
-    }
-
-    if (user && !employeeData) {
-      return;
-    }
-
-    if (employeeData) {
-      fetchJobs(employeeData.id);
-    } else {
-      // Load jobs without employee context if not logged in
-      fetchJobs(null);
-    }
+    if (profileLoading) return;
+    fetchJobs();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fetchJobs runs on filter/employee change by design; its identity is stable and adding it wouldn't change behavior
-  }, [employeeData, activeFilter, employeeLoaded, user]);
+  }, [profileLoading, employeeData?.id, activeFilter]);
 
   useEffect(() => {
     const fetchOffersCount = async () => {
@@ -88,25 +81,13 @@ const EmployeeJobsPageInner = () => {
     };
 
     fetchOffersCount();
-  }, [employeeData]);
+  }, [employeeData?.id]);
 
   // Handle search query from URL
+  const urlSearchQuery = searchParams.get('search');
   useEffect(() => {
-    const urlSearchQuery = searchParams.get('search');
-    if (urlSearchQuery) {
-      setSearchQuery(urlSearchQuery);
-      if (jobs.length > 0) {
-        const filteredJobs = jobs.filter(job =>
-          job.title.toLowerCase().includes(urlSearchQuery.toLowerCase()) ||
-          job.company_name.toLowerCase().includes(urlSearchQuery.toLowerCase()) ||
-          job.location.toLowerCase().includes(urlSearchQuery.toLowerCase())
-        );
-        if (filteredJobs.length > 0) {
-          setSelectedJob(filteredJobs[0]);
-        }
-      }
-    }
-  }, [searchParams, jobs]);
+    if (urlSearchQuery) setSearchQuery(urlSearchQuery);
+  }, [urlSearchQuery]);
 
   // Handle post-auth pending actions
   useEffect(() => {
@@ -134,11 +115,10 @@ const EmployeeJobsPageInner = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot pending-action handler; the apply/save handlers are intentionally omitted so it runs only on the listed deps
   }, [employeeData, jobs, searchParams, navigate]);
 
-  const fetchJobs = async (employeeId = null) => {
+  const fetchJobs = async () => {
+    // Only the latest request may fill the page, in case an earlier tab answers last.
+    const fetchId = ++latestFetch.current;
     try {
-      setLoading(true);
-      setError(null);
-
       let data = [];
 
       // Fetch based on active filter
@@ -146,7 +126,7 @@ const EmployeeJobsPageInner = () => {
         // Get all ACTIVE job postings with application status if logged in
         const response = await apiService.getActiveJobPostings();
         data = response.data || [];
-      } else if (activeFilter === 'saved' && employeeId) {
+      } else if (activeFilter === 'saved') {
         // Get only saved jobs for this employee
         const response = await apiService.getSavedJobs();
         data = response.data || [];
@@ -157,7 +137,7 @@ const EmployeeJobsPageInner = () => {
           application_status: app.application_status,
           application_id: app.id
         }));
-      } else if (activeFilter === 'applied' && employeeId) {
+      } else if (activeFilter === 'applied') {
         // Get only applied jobs for this employee
         const response = await apiService.getAppliedJobs();
         data = response.data || [];
@@ -168,7 +148,7 @@ const EmployeeJobsPageInner = () => {
           application_status: app.application_status,
           application_id: app.id
         }));
-      } else if (activeFilter === 'offers' && employeeId) {
+      } else if (activeFilter === 'offers') {
         // Get accepted offers for this employee
         const response = await apiService.getAppliedJobs();
         data = response.data || [];
@@ -186,19 +166,25 @@ const EmployeeJobsPageInner = () => {
       }
       
       const visibleJobs = (data || []).filter(job => !['signed', 'deployed', 'declined', 'withdrawn', 'completed'].includes(job.application_status));
+      if (fetchId !== latestFetch.current) return;
+      setError(null);
       setJobs(visibleJobs);
-      if (visibleJobs.length > 0) {
-        setSelectedJob(visibleJobs[0]);
-      } else {
-        setSelectedJob(null);
-      }
+      // Stay on the job they are reading if it is still in the list.
+      const search = (urlSearchQuery || '').toLowerCase();
+      const firstMatch = search && visibleJobs.find((job) =>
+        [job.title, job.company_name, job.location].some((text) => text?.toLowerCase().includes(search)));
+      setSelectedJob((current) =>
+        visibleJobs.find((job) => sameId(job.id, current?.id)) || firstMatch || visibleJobs[0] || null);
     } catch (err) {
+      if (fetchId !== latestFetch.current) return;
       console.error('API Error:', err);
       setError('Failed to load jobs. Please try again later.');
       setJobs([]);
       setSelectedJob(null);
     } finally {
-      setLoading(false);
+      if (fetchId === latestFetch.current) {
+        setLoadedFilter(activeFilter);
+      }
     }
   };
 
@@ -249,7 +235,7 @@ const EmployeeJobsPageInner = () => {
         
         // If on saved filter, refetch to update the list
         if (activeFilter === 'saved') {
-          await fetchJobs(employeeId);
+          await fetchJobs();
         } else {
           // Update local state
           setJobs(jobs.map(j => 
@@ -320,11 +306,11 @@ const EmployeeJobsPageInner = () => {
       
       // If on saved filter, refetch to remove the job from saved list
       if (activeFilter === 'saved') {
-        await fetchJobs(employeeId);
+        await fetchJobs();
       }
       // If on applied or offers filter, refetch to update the list
       else if (activeFilter === 'applied' || activeFilter === 'offers') {
-        await fetchJobs(employeeId);
+        await fetchJobs();
       } else {
         // Update local state - mark as applied and unsaved
         setJobs(jobs.map(j => 
@@ -491,31 +477,20 @@ const EmployeeJobsPageInner = () => {
   const uniqueLocations = [...new Set(jobs.map(job => job.location).filter(Boolean))];
   const uniqueJobTypes = [...new Set(jobs.map(job => job.job_type).filter(Boolean))];
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50">
-        {user ? <EmployeeNavbar /> : <Navbar />}
-        <div className={`flex items-center justify-center h-96 ${user ? 'pt-32' : 'pt-8'}`}>
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#EE964B] mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading jobs...</p>
-          </div>
-        </div>
-        <Footer />
-      </div>
-    );
-  }
-
   if (error) {
     return (
       <div className="min-h-screen bg-gray-50">
-        {user ? <EmployeeNavbar /> : <Navbar />}
-        <div className={`flex items-center justify-center h-96 ${user ? 'pt-32' : 'pt-8'}`}>
+        {showWorkerMenu ? <EmployeeNavbar /> : <Navbar />}
+        <div className={`flex items-center justify-center h-96 ${showWorkerMenu ? 'pt-32' : 'pt-8'}`}>
           <div className="text-center">
             <div className="text-red-500 text-6xl mb-4">⚠️</div>
             <p className="text-gray-600">{error}</p>
             <button
-              onClick={fetchJobs}
+              onClick={() => {
+                setLoadedFilter(null);
+                setError(null);
+                fetchJobs();
+              }}
               className="mt-4 bg-[#EE964B] text-white px-6 py-2 rounded-lg hover:bg-[#d97b33] transition-all"
             >
               Try Again
@@ -529,12 +504,12 @@ const EmployeeJobsPageInner = () => {
 
   return (
     <div className="h-screen bg-gray-50 flex flex-col overflow-hidden">
-      {user ? <EmployeeNavbar /> : <Navbar />}
+      {showWorkerMenu ? <EmployeeNavbar /> : <Navbar />}
 
-      <div className={`flex-1 flex flex-col ${user ? 'pt-32' : 'pt-20'} overflow-hidden`}>
+      <div className={`flex-1 flex flex-col ${showWorkerMenu ? 'pt-32' : 'pt-20'} overflow-hidden`}>
 
         {/* Demo Mode Info Banner */}
-        {isDemoMode && showDemoInfo && user && (
+        {isDemoMode && showDemoInfo && showWorkerMenu && (
           <div className="bg-blue-50 border-l-4 border-blue-500 p-4 mx-4 mt-4 relative flex-shrink-0">
             <button
               onClick={() => setShowDemoInfo(false)}
@@ -659,7 +634,7 @@ const EmployeeJobsPageInner = () => {
 
               {/* Results count */}
               <div className="text-xs text-gray-500">
-                Showing {filteredJobs.length} of {jobs.length} jobs
+                {listLoading ? 'Loading...' : `Showing ${filteredJobs.length} of ${jobs.length} jobs`}
               </div>
             </div>
 
@@ -675,7 +650,7 @@ const EmployeeJobsPageInner = () => {
               >
                 All Jobs
               </button>
-              {user && (
+              {showWorkerMenu && (
                 <>
                   <button
                     onClick={() => setActiveFilter('saved')}
@@ -718,7 +693,9 @@ const EmployeeJobsPageInner = () => {
               )}
             </div>
             
-            {filteredJobs.length === 0 ? (
+            {listLoading ? (
+              <PageSpinner className="py-8" />
+            ) : filteredJobs.length === 0 ? (
               <div className="text-center py-8">
                 <div className="text-gray-400 text-6xl mb-4">
                   {(searchQuery || locationFilter || jobTypeFilter) ? '🔍' : '📋'}
@@ -813,7 +790,7 @@ const EmployeeJobsPageInner = () => {
           {/* Right Side - Job Details (wide) - Hidden on mobile */}
           <div className="hidden lg:block col-span-12 lg:col-span-8 bg-white p-3 sm:p-4 lg:p-6 overflow-y-auto">
             
-            {selectedJob ? (
+            {listLoading ? null : selectedJob ? (
               <div className="space-y-6">
                 {/* Header */}
                 <div className="border-b border-gray-200 pb-4 text-center">

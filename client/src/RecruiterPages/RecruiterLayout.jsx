@@ -4,6 +4,7 @@ import { LayoutGrid, Users, User, Menu, X } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import logo from "../assets/Android.png";
 import LogoutButton from "../components/LogoutButton";
+import PageSpinner from "../components/PageSpinner";
 import BetaBanner from "../components/BetaBanner";
 import SmartWalletInfo from "../components/SmartWalletInfo";
 import apiService from "../services/api";
@@ -17,9 +18,11 @@ const navItems = [
 
 const RecruiterLayout = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { user, smartWalletAddress } = useAuth();
+  const { user, isLoading: authLoading, smartWalletAddress } = useAuth();
   const [recruiterData, setRecruiterData] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // The login whose profile has been asked for. Until it is this one, we are still loading.
+  const [loadedFor, setLoadedFor] = useState(null);
+  const isLoading = authLoading || (!!user && loadedFor !== user.id);
 
   const closeSidebar = () => setSidebarOpen(false);
 
@@ -31,11 +34,10 @@ const RecruiterLayout = () => {
       } catch (err) {
         console.error("Error fetching recruiter data:", err);
       } finally {
-        setIsLoading(false);
+        setLoadedFor(user.id);
       }
     };
     if (user?.id) fetchRecruiter();
-    else setIsLoading(false);
   }, [user?.id]);
 
   // Older profiles may have no wallet on file, which leaves the employer's "Pay Fee" with nowhere to
@@ -132,7 +134,7 @@ const RecruiterLayout = () => {
         <div className="flex-1 min-w-0">
           <div className="px-4 sm:px-6 lg:px-8 py-8">
             <RecruiterContext.Provider value={{ recruiterId: recruiterData?.id ?? null, recruiterData, setRecruiterData, isLoading }}>
-              <Outlet />
+              {isLoading ? <PageSpinner /> : <Outlet />}
             </RecruiterContext.Provider>
           </div>
         </div>

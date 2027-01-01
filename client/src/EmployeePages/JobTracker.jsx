@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Loader2, XCircle, Zap, ExternalLink, HandCoins } from "lucide-react";
 import EmployeeLayout from "../components/EmployeeLayout";
+import PageSpinner from "../components/PageSpinner";
 import { useEmployee } from "../components/EmployeeContext";
 import EmployeeNavbar from "../components/EmployeeNavbar";
 import ContractCheck from "../components/ContractCheck";
@@ -76,7 +77,7 @@ const TxRow = ({ tx, formatDate, basescanUrl }) => (
 const JobTrackerInner = () => {
   const navigate = useNavigate();
   const { user, smartWalletAddress, smartWalletClient } = useAuth();
-  const { employeeData } = useEmployee();
+  const { employeeData, isLoading: profileLoading } = useEmployee();
   const [openContracts, setOpenContracts] = useState([]);
   const [completedContracts, setCompletedContracts] = useState([]);
   const [closedContracts, setClosedContracts] = useState([]);
@@ -121,11 +122,11 @@ const JobTrackerInner = () => {
     if (!employeeData?.id) {
       setOpenContracts([]);
       setCompletedContracts([]);
+      setError("Unable to load contracts. Please refresh the page.");
       setLoading(false);
       return;
     }
 
-    setLoading(true);
     setError("");
     try {
       // Fetch job applications (for signed contracts pending deployment)
@@ -258,7 +259,6 @@ const JobTrackerInner = () => {
       return;
     }
 
-    setEarningsLoading(true);
     try {
       const response = await apiService.getPaymentTransactionsByEmployee();
       setEarnings(response.data || []);
@@ -274,10 +274,11 @@ const JobTrackerInner = () => {
   };
 
   useEffect(() => {
+    if (profileLoading) return; // not yet known: keep the spinners
     fetchContracts();
     fetchEarnings();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loads on employee change by design; fetch fn identities are stable
-  }, [employeeData]);
+  }, [profileLoading, employeeData?.id]);
 
   // Our record can be behind the blockchain, for example if the employer's browser closed right
   // after paying. Asked once for each unfinished contract while this page is open.
@@ -424,6 +425,10 @@ const JobTrackerInner = () => {
     }));
   }, [filteredEarnings, groupBy]);
 
+  // Both lists load before anything below the welcome box is drawn, or what sits under them would
+  // show for a moment and then be pushed down. Later updates happen in place.
+  const ready = !loading && !earningsLoading;
+
   const hasFilters = dateFrom || dateTo || groupBy !== "none";
 
   const formatDate = (value) => {
@@ -441,7 +446,8 @@ const JobTrackerInner = () => {
     <div className="min-h-screen bg-gray-50">
       <EmployeeNavbar />
 
-      <main className="pt-32 pb-12">
+      {/* At least a screen tall, so the footer stays out of sight while the lists load. */}
+      <main className="min-h-screen pt-32 pb-12">
         {/* Welcome Section */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 mb-8">
@@ -501,6 +507,7 @@ const JobTrackerInner = () => {
             </div>
           )}
 
+          {!ready ? <PageSpinner className="py-16" /> : (<>
           {/* There are no notifications yet, so say it where the worker lands. */}
           {closedContracts.some((c) => c.application_status === "withdrawn" && Date.now() - new Date(c.closed_at) < RECENT_MS) && (
             <div className="mb-6 rounded-xl p-4 bg-orange-50 border border-orange-200 text-orange-900 text-sm">
@@ -549,9 +556,7 @@ const JobTrackerInner = () => {
             </div>
 
             {activeTab === "earnings" ? (
-              earningsLoading ? (
-                <div className="text-center py-12 text-gray-500">Loading earnings...</div>
-              ) : earnings.length === 0 ? (
+              earnings.length === 0 ? (
                 <div className="text-center py-12">
                   <HandCoins className="h-16 w-16 text-emerald-600 mx-auto mb-4" />
                   <h3 className="text-xl font-semibold text-[#0D3B66] mb-2">No earnings yet</h3>
@@ -671,8 +676,6 @@ const JobTrackerInner = () => {
                   </div>
                 </div>
               )
-            ) : loading ? (
-              <div className="text-center py-12 text-gray-500">Loading contracts...</div>
             ) : error ? (
               <div className="text-center py-12 text-red-600">{error}</div>
             ) : activeTab === "open" && openContracts.length === 0 ? (
@@ -1195,6 +1198,7 @@ const JobTrackerInner = () => {
               )}
             </div>
           </div>
+          </>)}
         </div>
       </main>
 

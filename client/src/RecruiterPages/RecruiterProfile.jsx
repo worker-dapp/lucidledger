@@ -7,7 +7,11 @@ import { useRecruiter } from "./RecruiterContext";
 
 const RecruiterProfile = () => {
   const { recruiterId, recruiterData, setRecruiterData, isLoading } = useRecruiter();
-  const [form, setForm] = useState({ first_name: "", last_name: "", agency_name: "" });
+  const [form, setForm] = useState({
+    first_name: recruiterData?.first_name || "",
+    last_name: recruiterData?.last_name || "",
+    agency_name: recruiterData?.agency_name || "",
+  });
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState(null);

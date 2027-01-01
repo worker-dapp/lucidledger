@@ -225,7 +225,7 @@ tab), not as public issues; the public issues are redacted stubs. Add new ones t
 /resolve-disputes      → MediatorResolution
 /mediator-invitation   → MediatorInvitation (accept an invitation link)
 
-# Admin (self-validates via ADMIN_EMAILS)
+# Admin (wrapped in AdminGate, which asks the server for the role)
 /admin                 → AdminDashboard
 /admin/employers       → AdminEmployers (approve/reject employers)
 /admin/mediators       → AdminMediators
