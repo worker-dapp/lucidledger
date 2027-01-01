@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Building2, Search, Users } from "lucide-react";
 import apiService from "../services/api";
 import { useRecruiter } from "./RecruiterContext";
@@ -30,13 +31,19 @@ const CandidatePipelineTab = () => {
   const { recruiterId, isLoading: recruiterLoading } = useRecruiter();
   const [applications, setApplications] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState("pending");
-  const [jobFilter, setJobFilter] = useState("");
+  // The chosen job is kept in the address (?job=3), so My Jobs can link to one job's candidates.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const jobFilter = /^\d+$/.test(searchParams.get("job") || "") ? searchParams.get("job") : "";
+  const setJobFilter = (id) => setSearchParams(id ? { job: id } : {}, { replace: true });
+  // Someone arriving from a job's link sees all its candidates, archived ones included.
+  const [statusFilter, setStatusFilter] = useState(jobFilter ? "all" : "pending");
+  // null until we have them
+  const [assignedJobs, setAssignedJobs] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedApplication, setSelectedApplication] = useState(null);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [message, setMessage] = useState("");
-  const [showArchived, setShowArchived] = useState(false);
+  const [showArchived, setShowArchived] = useState(!!jobFilter);
   const [lastSelectedId, setLastSelectedId] = useState(null);
   const isPendingView = statusFilter === "pending";
   const isAllView = statusFilter === "all";
@@ -76,12 +83,24 @@ const CandidatePipelineTab = () => {
   }, [recruiterId, statusFilter, jobFilter]);
 
   useEffect(() => {
+    if (!recruiterId) return;
+    apiService
+      .getAssignedJobs()
+      .then((response) => setAssignedJobs(response?.data ?? []))
+      .catch((error) => {
+        console.error("Error fetching assigned jobs:", error);
+        setAssignedJobs([]);
+      });
+  }, [recruiterId]);
+
+  useEffect(() => {
     setSelectedIds(new Set());
     setSelectedApplication(null);
   }, [statusFilter, jobFilter]);
 
   const jobOptions = useMemo(() => {
-    const map = new Map();
+    // Every assigned job, so the chosen one is listed even when it has no candidates to show.
+    const map = new Map((assignedJobs ?? []).map((job) => [job.id, job.title || `Job ${job.id}`]));
     applications.forEach((application) => {
       const job = application.job;
       if (job && !map.has(job.id)) {
@@ -89,7 +108,7 @@ const CandidatePipelineTab = () => {
       }
     });
     return Array.from(map.entries());
-  }, [applications]);
+  }, [applications, assignedJobs]);
 
   const filteredApplications = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -172,7 +191,7 @@ const CandidatePipelineTab = () => {
     return date.toLocaleDateString();
   };
 
-  if (recruiterLoading || loading) {
+  if (recruiterLoading || loading || (recruiterId && !assignedJobs)) {
     return (
       <div className="flex items-center justify-center py-12 text-gray-600">
         Loading candidates...

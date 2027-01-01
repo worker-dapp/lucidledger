@@ -6,6 +6,7 @@ const { scopeToCaller } = require('../middleware/authorize');
 const { pickAllowedFields } = require('../utils/fields');
 const { roleProblem, heldRoleFromError } = require('../utils/oneRole');
 const { feeProblem } = require('../utils/applicationRules');
+const { visibleToRecruiter, applicationCount } = require('../utils/recruiterJobs');
 const { contactProblem, walletProblem, contactUpdates } = require('../utils/verifiedContact');
 
 // What a recruiter may edit on their own profile. Email, phone and wallet are not
@@ -166,7 +167,8 @@ class RecruiterController {
       }
 
       const jobs = await JobPosting.findAll({
-        where: scope,
+        where: { ...scope, ...visibleToRecruiter() },
+        attributes: { exclude: ['application_count'], include: [applicationCount()] },
         include: [{ model: Employer, as: 'employer', attributes: ['id', 'company_name', 'email'] }],
         order: [['created_at', 'DESC']]
       });
