@@ -109,7 +109,7 @@ const RecruiterLayout = () => {
                 <span>{label}</span>
               </NavLink>
             ))}
-            {user && (
+            {user && !isLoading && (
               <div className="mt-2 px-3 py-2 rounded-lg bg-gray-50 text-xs text-gray-500">
                 Signed in as{" "}
                 <span className="font-semibold text-gray-700">
